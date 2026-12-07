@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>玩家流量監測工具 — 實作報告</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #fff;
+      --text: #1a1a1a;
+      --muted: #555;
+      --border: #e2e5ea;
+      --ok: #0a7a3e;
+      --code: #f0f2f5;
+    }
+    body {
+      font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+    h1 { font-size: 1.45rem; margin: 0 0 8px; }
+    h2 { font-size: 1.1rem; margin: 28px 0 10px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    p, li { color: var(--muted); }
+    .lead { color: var(--text); margin: 0 0 20px; }
+    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 0.92rem; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: #eef1f5; color: var(--text); }
+    code, pre { font-family: Consolas, "Courier New", monospace; background: var(--code); }
+    code { padding: 1px 5px; border-radius: 3px; font-size: 0.88em; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 12px 0;
+    }
+    ul { padding-left: 1.25rem; }
+    .ok { color: var(--ok); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>玩家流量監測工具 — 實作報告</h1>
+  <p class="lead">依 <code>FishPlayerInOutTime-分析參考.html</code> 規格，完成 P0 + P1 + P2 監測頁。</p>
+  <p class="meta">日期：2026-07-14｜路由：<code>/PlayerTrafficMonitor</code>｜標題：玩家流量監測工具</p>
+
+  <h2>1. 交付內容</h2>
+  <table>
+    <thead>
+      <tr><th>項目</th><th>路徑</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>後端</td><td><code>app/FishPlayerInOutAnalyzeWeb.py</code></td></tr>
+      <tr><td>模板</td><td><code>app/templates/FishPlayerInOutAnalyze.html</code></td></tr>
+      <tr><td>路由註冊</td><td><code>app/OpenWebFlaskApp.py</code></td></tr>
+      <tr><td>選單</td><td><code>app/templates/_topbar.html</code>（功能 → 玩家流量監測工具）</td></tr>
+      <tr><td>測試頁</td><td><code>/PlayerTrafficMonitor</code>（可選 macross-test / sssapi-test）</td></tr>
+      <tr><td>正式頁</td><td><code>/PlayerTrafficMonitorSssapiProd</code>（強制 sssapi-prod、走 ProdWarning）</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1.1 正式環境繼承方式（對齊 Kiosk Buffer）</h2>
+  <div class="card">
+    <ul>
+      <li>共用同一 handler：<code>_handle_player_traffic_monitor(...)</code>，以 <code>db_env_override</code> / <code>brand_*</code> / <code>show_env_select_override</code> 覆寫。</li>
+      <li>正式路由不顯示環境下拉；標題為 <code>[Sssapi正式環境]玩家流量監測工具</code>。</li>
+      <li>全站 <code>prod_warning_gate</code> 依 path／endpoint 觸發；連線設定在 <code>DBConnect.FishPlayerInOutAnalyzeWeb</code>（參數 <code>logdb_mongo_url</code>／<code>logdb_db_name</code>），與 FishTeeYanAnalyzeWeb 分開。</li>
+      <li>啟動時不預連正式 Mongo，進入正式頁查詢時才懶載入。</li>
+    </ul>
+  </div>
+
+  <h2>2. 能力對照</h2>
+  <table>
+    <thead>
+      <tr><th>項目</th><th>內容</th><th>狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>人數與分布</td><td>日／時段 → session 數、unique 玩家、GameName／StageName、ApiID／CreditType／MerchantID</td><td class="ok">已做</td></tr>
+      <tr><td>遊玩時長／開桌</td><td>PlaySec 平均與分位、distinct TableNO、同桌同時人數</td><td class="ok">已做</td></tr>
+      <tr><td>異群檢查</td><td>同桌重疊但 StageName／CreditType／ApiID 不一致</td><td class="ok">已做</td></tr>
+      <tr><td>視覺化</td><td>Plotly 總覽、遊戲／廳館／平台／幣別／商戶、時長分布、同桌同時 Top</td><td class="ok">已做</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. 使用方式</h2>
+  <div class="card">
+    <ul>
+      <li>開啟：<code>http://&lt;host&gt;:5487/PlayerTrafficMonitor</code>（或由 topbar「功能」進入）。</li>
+      <li>選環境（macross-test／sssapi-test）、日期、本地時段後按「查詢」。</li>
+      <li>可選篩選：ProjectCode、GameName／StageName 子字串、CreditType、ApiID、MerchantID。</li>
+      <li>「同時刻抽樣」留空時，用時段中點計算各桌當下人數。</li>
+    </ul>
+  </div>
+
+  <h2>4. 實作注意（與規格一致）</h2>
+  <ul>
+    <li>時間戳一律以<strong>微秒</strong>處理；時段與 EnterTs／LeaveTs 用區間重疊，不用 CreateTW 當在桌時間。</li>
+    <li>Mongo 連線沿用 <code>FishTeeYanAnalyzeWeb</code>（同 BackendLog／FishPlayerInOutTime）。</li>
+    <li>UI 標註：離桌後才落盤，非即時在線表；無法還原 <code>table_grouping_type</code>。</li>
+    <li>單次查詢 session 上限預設 80,000（環境變數 <code>TRAFFIC_MAX_SESSIONS</code>），超量會截斷並警告。</li>
+  </ul>
+
+  <h2>5. 驗收建議</h2>
+  <ol>
+    <li>選有資料的日期查詢，確認 Sessions／Players 有值，且 GameName 表有列。</li>
+    <li>縮小時段後，數字應變小或相等；加 ProjectCode 篩選後應再收斂。</li>
+    <li>P1 表依 Max同時排序；有滿桌情境時峰值應接近座位上限。</li>
+    <li>若測試環境刻意混桌異群，P2 應出現異常列；正常環境可為「未發現」。</li>
+  </ol>
+</body>
+</html>

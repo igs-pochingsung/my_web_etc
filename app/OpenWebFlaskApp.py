@@ -16,6 +16,7 @@ from FishTeeYanAnalyzeWeb import init_play_fish_analyze_routes
 from ExperienceMeetingAnalyzeWeb import init_experience_meeting_analyze_routes
 from BufferKioskInfoWeb import init_buffer_kiosk_info_routes
 from EventFishScheduleWeb import init_event_fish_schedule_routes
+from FishPlayerInOutAnalyzeWeb import init_player_traffic_monitor_routes
 
 app = Flask(__name__)
 
@@ -231,6 +232,8 @@ init_experience_meeting_analyze_routes(app)
 init_buffer_kiosk_info_routes(app)
 # Register EventFishSchedule routes
 init_event_fish_schedule_routes(app)
+# Register 玩家流量監測工具 (FishPlayerInOutTime P0/P1/P2)
+init_player_traffic_monitor_routes(app)
 
 
 @app.route('/api/ip_list', methods=['GET'])
