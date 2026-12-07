@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>旋轉武器對戰</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--text:#1d2330;--muted:#6b7385;--line:#dde1e8;
+  --accent:#3b6ef5;--arena:#fbfbfc;--grid:#eceef2;
+  --a:#e5484d;--b:#3b6ef5;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#14171d;--panel:#1d2129;--text:#e6e9ef;--muted:#9099ab;--line:#303643;
+    --accent:#6d93ff;--arena:#181b22;--grid:#232833;
+    --a:#ff6b70;--b:#6d93ff;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Microsoft JhengHei","PingFang TC",sans-serif}
+main{max-width:1200px;margin:0 auto;padding:24px 16px 48px}
+h1{margin:0 0 4px;font-size:22px}
+.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.layout{display:grid;grid-template-columns:260px minmax(0,1fr) 260px;gap:16px;align-items:start}
+@media (max-width:960px){.layout{grid-template-columns:1fr}.stage{order:-1}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.panel h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;gap:8px}
+.dot{width:14px;height:14px;border-radius:50%;display:inline-block}
+.hpbar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:4px 0 2px}
+.hpbar i{display:block;height:100%;width:100%;transition:width .1s}
+.hptext{font-size:12px;color:var(--muted);margin-bottom:10px;font-variant-numeric:tabular-nums}
+.row{margin:10px 0}
+.row label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:4px}
+.row label b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.row input[type=range]{width:100%;accent-color:var(--accent)}
+.seg{display:flex;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px}
+.seg button{flex:1;border:0;background:transparent;color:var(--text);padding:6px 0;border-radius:6px;cursor:pointer;font:inherit;font-size:13px}
+.seg button.on{background:var(--accent);color:#fff}
+.sep{border:0;border-top:1px solid var(--line);margin:12px 0}
+.stats{font-size:12px;color:var(--muted);line-height:1.7;font-variant-numeric:tabular-nums}
+.stats b{color:var(--text)}
+.stage{display:flex;flex-direction:column;gap:10px}
+canvas{width:100%;max-width:640px;aspect-ratio:1;display:block;margin:0 auto;border:1px solid var(--line);border-radius:12px;background:var(--arena)}
+.ctrl{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+.ctrl button{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:8px 18px;border-radius:8px;cursor:pointer;font:inherit;font-size:14px}
+.ctrl button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.ctrl .seg button{flex:none;padding:5px 10px}
+.ctrl .lbl{font-size:13px;color:var(--muted)}
+.ctrl input{width:90px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:14px}
+.ctrl .time{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:90px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>旋轉武器對戰</h1>
+  <p class="sub">兩名角色從對角出發、直線移動並在牆壁反彈，身邊的武器持續旋轉，碰到對手即造成傷害，直到一方血量歸零。</p>
+
+  <div class="layout">
+    <section class="panel" id="panelA"></section>
+
+    <section class="stage">
+      <canvas id="cv" width="640" height="640"></canvas>
+      <div class="ctrl">
+        <button class="primary" id="btnStart">開始</button>
+        <button id="btnReplay" title="以相同種子重新播放這一場">重播</button>
+        <button id="btnReset">重置</button>
+        <span class="time" id="time">0.00 秒</span>
+      </div>
+      <div class="ctrl">
+        <span class="lbl">倍速</span>
+        <div class="seg" id="speedSeg">
+          <button data-s="0.5">×0.5</button><button data-s="1" class="on">×1</button><button data-s="2">×2</button><button data-s="4">×4</button><button data-s="8">×8</button>
+        </div>
+        <span class="lbl">種子</span>
+        <input id="seed" type="number" min="1" max="999999" title="相同種子 + 相同參數 = 相同結果">
+        <button id="btnDice" title="產生新的種子">換種子</button>
+      </div>
+    </section>
+
+    <section class="panel" id="panelB"></section>
+  </div>
+</main>
+
+<script>
+const ARENA = 640;
+const DT = 1 / 240;          // 固定物理步長，避免高轉速穿透
+const BODY_R = 30;
+const HIT_CD = 0.2;          // 同一把武器對同一目標的最短命中間隔（秒）
+const START_JITTER = 15;     // 開場方向隨機偏角（±度）
+const CLASH_CD = 0.1;        // 格擋後的最短間隔（秒），避免同一次接觸連續反轉
+
+// 可指定種子的亂數（mulberry32），相同種子 + 相同參數 → 完全相同的戰鬥
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// 武器預設值：切換武器時套用
+const WEAPONS = {
+  axe:   { name: '斧頭', atk: 15, rot: 200, count: 2, len: 90 },
+  knife: { name: '刀',   atk: 8,  rot: 400, count: 3, len: 70 },
+};
+
+// 參數欄位定義
+const FIELDS = [
+  { key: 'hp',    label: '血量',     min: 50, max: 500,  step: 10 },
+  { key: 'speed', label: '移動速度', min: 0,  max: 400,  step: 10, unit: ' px/s' },
+  { key: 'atk',   label: '攻擊力',   min: 1,  max: 100,  step: 1 },
+  { key: 'rot',   label: '轉速',     min: 0,  max: 1080, step: 10, unit: ' °/s' },
+  { key: 'count', label: '武器數量', min: 1,  max: 8,    step: 1 },
+  { key: 'len',   label: '武器長度', min: 10, max: 120,  step: 1, unit: ' px' },
+];
+
+const css = getComputedStyle(document.documentElement);
+const players = [
+  { id: 'A', name: '角色 A', color: css.getPropertyValue('--a').trim(), baseDir: 1,
+    cfg: { hp: 100, speed: 240, weapon: 'axe', ...pick(WEAPONS.axe) } },
+  { id: 'B', name: '角色 B', color: css.getPropertyValue('--b').trim(), baseDir: -1,
+    cfg: { hp: 100, speed: 240, weapon: 'knife', ...pick(WEAPONS.knife) } },
+];
+
+function pick(w) { return { atk: w.atk, rot: w.rot, count: w.count, len: w.len }; }
+
+// ---------- 面板 ----------
+function buildPanel(p) {
+  const el = document.getElementById('panel' + p.id);
+  el.innerHTML = `
+    <h2><span class="dot" style="background:${p.color}"></span>${p.name}</h2>
+    <div class="hpbar"><i style="background:${p.color}"></i></div>
+    <div class="hptext"></div>
+    <div class="row"><label>武器</label>
+      <div class="seg">${Object.entries(WEAPONS).map(([k, w]) =>
+        `<button data-w="${k}">${w.name}</button>`).join('')}</div>
+    </div>
+    ${FIELDS.map(f => `
+      <div class="row">
+        <label>${f.label}<b data-v="${f.key}"></b></label>
+        <input type="range" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}">
+      </div>`).join('')}
+    <hr class="sep">
+    <div class="stats"></div>`;
+  p.ui = {
+    hpFill: el.querySelector('.hpbar i'),
+    hpText: el.querySelector('.hptext'),
+    stats: el.querySelector('.stats'),
+    seg: el.querySelectorAll('.seg button'),
+    inputs: el.querySelectorAll('input[type=range]'),
+  };
+  p.ui.seg.forEach(btn => btn.onclick = () => {
+    p.cfg.weapon = btn.dataset.w;
+    Object.assign(p.cfg, pick(WEAPONS[btn.dataset.w]));
+    syncPanel(p);
+  });
+  p.ui.inputs.forEach(inp => inp.oninput = () => {
+    p.cfg[inp.dataset.k] = +inp.value;
+    syncPanel(p);
+    // 戰鬥未開始時，血量變更直接反映
+    if (inp.dataset.k === 'hp' && state === 'idle') { p.hp = p.maxHp = p.cfg.hp; updateHud(); }
+  });
+  syncPanel(p);
+}
+
+function syncPanel(p) {
+  p.ui.seg.forEach(b => b.classList.toggle('on', b.dataset.w === p.cfg.weapon));
+  p.ui.inputs.forEach(inp => {
+    const f = FIELDS.find(f => f.key === inp.dataset.k);
+    inp.value = p.cfg[f.key];
+    inp.parentElement.querySelector('b').textContent = p.cfg[f.key] + (f.unit || '');
+  });
+}
+
+function updateHud() {
+  for (const p of players) {
+    const ratio = Math.max(0, p.hp) / p.maxHp;
+    p.ui.hpFill.style.width = (ratio * 100) + '%';
+    p.ui.hpText.textContent = `HP ${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`;
+    p.ui.stats.innerHTML =
+      `命中次數 <b>${p.hits}</b><br>格擋次數 <b>${p.parries}</b><br>造成傷害 <b>${p.dealt}</b><br>受到傷害 <b>${p.taken}</b>`;
+  }
+  timeEl.textContent = simTime.toFixed(2) + ' 秒';
+}
+
+// ---------- 模擬 ----------
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const btnStart = document.getElementById('btnStart');
+const timeEl = document.getElementById('time');
+let state = 'idle';   // idle | running | paused | over
+const seedEl = document.getElementById('seed');
+let simTime = 0, result = '', floaters = [], sparks = [];
+let clashing = false, clashCd = 0, playSpeed = 1, playedSeed = 0;
+
+function newSeed() { seedEl.value = 1 + Math.floor(Math.random() * 999999); }
+
+function reset() {
+  const m = 70;
+  const corners = [[m, m], [ARENA - m, ARENA - m]];
+  players.forEach((p, i) => {
+    Object.assign(p, {
+      x: corners[i][0], y: corners[i][1], vx: 0, vy: 0, r: BODY_R, dir: p.baseDir,
+      hp: p.cfg.hp, maxHp: p.cfg.hp, angle: i * Math.PI / 4,
+      blades: [], flash: 0, hits: 0, parries: 0, dealt: 0, taken: 0,
+    });
+  });
+  simTime = 0; result = ''; floaters = []; sparks = [];
+  clashing = false; clashCd = 0;
+  state = 'idle';
+  btnStart.textContent = '開始';
+  updateHud();
+}
+
+function launch() {
+  // 朝場地中心出發，加上少量隨機偏角避免永遠沿對角線來回；偏角由種子決定
+  if (!(+seedEl.value > 0)) newSeed();
+  playedSeed = +seedEl.value;
+  const rng = mulberry32(playedSeed);
+  for (const p of players) {
+    const base = Math.atan2(ARENA / 2 - p.y, ARENA / 2 - p.x);
+    const a = base + (rng() * 2 - 1) * START_JITTER * Math.PI / 180;
+    p.vx = Math.cos(a); p.vy = Math.sin(a);   // 方向單位向量，實際速度乘 cfg.speed
+  }
+}
+
+function step(dt) {
+  // 1. 移動與牆壁反彈
+  for (const p of players) {
+    p.x += p.vx * p.cfg.speed * dt;
+    p.y += p.vy * p.cfg.speed * dt;
+    if (p.x < p.r)          { p.x = p.r;          p.vx =  Math.abs(p.vx); }
+    if (p.x > ARENA - p.r)  { p.x = ARENA - p.r;  p.vx = -Math.abs(p.vx); }
+    if (p.y < p.r)          { p.y = p.r;          p.vy =  Math.abs(p.vy); }
+    if (p.y > ARENA - p.r)  { p.y = ARENA - p.r;  p.vy = -Math.abs(p.vy); }
+  }
+
+  // 2. 角色互撞：沿法線方向反彈，各自維持原速
+  const [a, b] = players;
+  const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1e-6;
+  if (dist < a.r + b.r) {
+    const nx = dx / dist, ny = dy / dist, push = (a.r + b.r - dist) / 2;
+    a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+    const an = a.vx * nx + a.vy * ny, bn = b.vx * nx + b.vy * ny;
+    if (an - bn > 0) {
+      a.vx += (bn - an) * nx; a.vy += (bn - an) * ny;
+      b.vx += (an - bn) * nx; b.vy += (an - bn) * ny;
+      for (const p of players) { const l = Math.hypot(p.vx, p.vy) || 1; p.vx /= l; p.vy /= l; }
+    }
+  }
+
+  // 3. 旋轉武器與命中判定
+  for (const p of players) {
+    p.angle += p.dir * p.cfg.rot * Math.PI / 180 * dt;
+    while (p.blades.length < p.cfg.count) p.blades.push({ inside: false, cd: 0 });
+    p.blades.length = p.cfg.count;
+    p.flash = Math.max(0, p.flash - dt);
+  }
+
+  // 武器格擋：雙方武器線段相交的瞬間，雙方旋轉方向同時反轉
+  clashCd = Math.max(0, clashCd - dt);
+  let clashAt = null;
+  for (let i = 0; i < a.blades.length && !clashAt; i++)
+    for (let j = 0; j < b.blades.length && !clashAt; j++)
+      clashAt = segIntersect(...bladeSegment(a, i), ...bladeSegment(b, j));
+  if (clashAt && !clashing && clashCd === 0) {
+    a.dir *= -1; b.dir *= -1;
+    a.parries++; b.parries++;
+    clashCd = CLASH_CD;
+    sparks.push({ x: clashAt[0], y: clashAt[1], t: 0 });
+  }
+  clashing = !!clashAt;
+
+  for (const [atk, def] of [[a, b], [b, a]]) {
+    atk.blades.forEach((bl, i) => {
+      bl.cd = Math.max(0, bl.cd - dt);
+      const [x1, y1, x2, y2] = bladeSegment(atk, i);
+      const hit = segPointDist(x1, y1, x2, y2, def.x, def.y) <= def.r;
+      // 武器「進入」對手時才造成傷害，離開後才能再次命中
+      if (hit && !bl.inside && bl.cd === 0) {
+        const dmg = atk.cfg.atk;
+        def.hp -= dmg; def.taken += dmg; def.flash = 0.12;
+        atk.hits++; atk.dealt += dmg;
+        bl.cd = HIT_CD;
+        floaters.push({ x: def.x, y: def.y - def.r - 8, text: '-' + dmg, color: atk.color, t: 0 });
+      }
+      bl.inside = hit;
+    });
+  }
+
+  simTime += dt;
+  floaters.forEach(f => f.t += dt);
+  floaters = floaters.filter(f => f.t < 0.8);
+  sparks.forEach(s => s.t += dt);
+  sparks = sparks.filter(s => s.t < 0.3);
+
+  // 4. 勝負判定（同一步內雙方歸零視為平手）
+  const deadA = a.hp <= 0, deadB = b.hp <= 0;
+  if (deadA || deadB) {
+    result = deadA && deadB ? '平手' : (deadA ? b.name : a.name) + ' 獲勝';
+    state = 'over';
+    btnStart.textContent = '再來一場';
+  }
+}
+
+function bladeSegment(p, i) {
+  const ang = p.angle + i * 2 * Math.PI / p.cfg.count;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  return [p.x + c * p.r, p.y + s * p.r, p.x + c * (p.r + p.cfg.len), p.y + s * (p.r + p.cfg.len)];
+}
+
+function segPointDist(x1, y1, x2, y2, px, py) {
+  const vx = x2 - x1, vy = y2 - y1, len2 = vx * vx + vy * vy;
+  const t = len2 ? Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / len2)) : 0;
+  return Math.hypot(px - (x1 + vx * t), py - (y1 + vy * t));
+}
+
+// 兩線段相交則回傳交點 [x, y]，否則 null
+function segIntersect(x1, y1, x2, y2, x3, y3, x4, y4) {
+  const d = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3);
+  if (d === 0) return null;
+  const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / d;
+  const u = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / d;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [x1 + t * (x2 - x1), y1 + t * (y2 - y1)] : null;
+}
+
+// ---------- 繪圖 ----------
+function draw() {
+  ctx.clearRect(0, 0, ARENA, ARENA);
+  ctx.strokeStyle = css.getPropertyValue('--grid').trim();
+  ctx.lineWidth = 1;
+  for (let g = 40; g < ARENA; g += 40) {
+    ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, ARENA); ctx.moveTo(0, g); ctx.lineTo(ARENA, g); ctx.stroke();
+  }
+
+  for (const p of players) {
+    for (let i = 0; i < p.cfg.count; i++) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle + i * 2 * Math.PI / p.cfg.count);
+      (p.cfg.weapon === 'axe' ? drawAxe : drawKnife)(p.r, p.cfg.len, p.dir);
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = p.flash > 0 ? '#fff' : p.color;
+    ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = p.color; ctx.stroke();
+    ctx.fillStyle = p.flash > 0 ? p.color : '#fff';
+    ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.id, p.x, p.y + 1);
+    // 頭頂血條
+    const w = 44, ratio = Math.max(0, p.hp) / p.maxHp;
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(p.x - w / 2, p.y - p.r - 12, w, 5);
+    ctx.fillStyle = p.color; ctx.fillRect(p.x - w / 2, p.y - p.r - 12, w * ratio, 5);
+  }
+
+  for (const f of floaters) {
+    ctx.globalAlpha = 1 - f.t / 0.8;
+    ctx.fillStyle = f.color; ctx.font = 'bold 18px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(f.text, f.x, f.y - f.t * 40);
+  }
+  ctx.globalAlpha = 1;
+
+  // 格擋火花
+  ctx.strokeStyle = '#f5b301'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (const s of sparks) {
+    const k = s.t / 0.3, r1 = 4 + k * 10, r2 = 10 + k * 18;
+    ctx.globalAlpha = 1 - k;
+    ctx.beginPath();
+    for (let n = 0; n < 8; n++) {
+      const ang = n * Math.PI / 4;
+      ctx.moveTo(s.x + Math.cos(ang) * r1, s.y + Math.sin(ang) * r1);
+      ctx.lineTo(s.x + Math.cos(ang) * r2, s.y + Math.sin(ang) * r2);
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  if (state === 'over') {
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, ARENA, ARENA);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 44px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(result, ARENA / 2, ARENA / 2 - 10);
+    ctx.font = '18px system-ui';
+    ctx.fillText(`戰鬥時間 ${simTime.toFixed(2)} 秒　種子 ${playedSeed}`, ARENA / 2, ARENA / 2 + 32);
+  }
+}
+
+// 斧頭：木柄 + 末端斧刃（刃口朝旋轉前進方向）
+function drawAxe(r, len, dir) {
+  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(r, 0); ctx.lineTo(r + len, 0); ctx.stroke();
+  const hx = r + len - Math.min(10, len * 0.25), hw = Math.min(10, len * 0.3), s = dir;
+  ctx.beginPath();
+  ctx.moveTo(hx - hw * 0.6, 0);
+  ctx.lineTo(hx - hw, s * 14);
+  ctx.quadraticCurveTo(hx, s * 24, hx + hw, s * 14);
+  ctx.lineTo(hx + hw * 0.6, 0);
+  ctx.closePath();
+  ctx.fillStyle = '#b8bec8'; ctx.fill();
+  ctx.strokeStyle = '#5d636d'; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
+// 刀：短柄 + 護手 + 單刃刀身
+function drawKnife(r, len, dir) {
+  const hl = len * 0.25, s = dir;
+  ctx.fillStyle = '#3a2a1c'; ctx.fillRect(r, -2.5, hl, 5);
+  ctx.fillStyle = '#c9a227'; ctx.fillRect(r + hl - 2, -6, 3, 12);
+  ctx.beginPath();
+  ctx.moveTo(r + hl, -s * 3);
+  ctx.lineTo(r + len * 0.8, -s * 3);
+  ctx.quadraticCurveTo(r + len, -s * 2, r + len, s * 1);
+  ctx.quadraticCurveTo(r + len * 0.7, s * 6, r + hl, s * 5);
+  ctx.closePath();
+  ctx.fillStyle = '#dfe3ea'; ctx.fill();
+  ctx.strokeStyle = '#6b717c'; ctx.lineWidth = 1; ctx.stroke();
+}
+
+// ---------- 主迴圈 ----------
+let last = performance.now(), acc = 0;
+function loop(now) {
+  const elapsed = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (state === 'running') {
+    acc += elapsed * playSpeed;   // 倍速只改變每幀跑幾步，不影響計算結果
+    while (acc >= DT && state === 'running') { step(DT); acc -= DT; }
+    updateHud();
+  } else {
+    acc = 0;
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function run() { launch(); state = 'running'; btnStart.textContent = '暫停'; }
+
+btnStart.onclick = () => {
+  if (state === 'over') { newSeed(); reset(); }   // 再來一場：換新種子
+  if (state === 'idle') run();
+  else if (state === 'running') { state = 'paused'; btnStart.textContent = '繼續'; }
+  else if (state === 'paused') { state = 'running'; btnStart.textContent = '暫停'; }
+};
+// 重播：用剛才那場的種子從頭再跑一次
+document.getElementById('btnReplay').onclick = () => {
+  if (playedSeed) seedEl.value = playedSeed;
+  reset(); run();
+};
+document.getElementById('btnReset').onclick = reset;
+document.getElementById('btnDice').onclick = () => { newSeed(); reset(); };
+const speedBtns = document.querySelectorAll('#speedSeg button');
+speedBtns.forEach(btn => btn.onclick = () => {
+  playSpeed = +btn.dataset.s;
+  speedBtns.forEach(b => b.classList.toggle('on', b === btn));
+});
+
+players.forEach(buildPanel);
+newSeed();
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

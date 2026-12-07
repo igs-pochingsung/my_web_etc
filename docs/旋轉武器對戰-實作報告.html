@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>旋轉武器對戰 — 實作報告</title>
+  <style>
+    :root { --bg:#f7f8fa; --card:#fff; --text:#1a1a1a; --muted:#555; --border:#e2e5ea; --code:#f0f2f5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#14171d; --card:#1d2129; --text:#e6e9ef; --muted:#9099ab; --border:#303643; --code:#262b35; }
+    }
+    body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text);
+           line-height:1.6; max-width:880px; margin:0 auto; padding:24px 16px 64px; }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    h2 { font-size:1.1rem; margin:28px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    p, li { color:var(--muted); }
+    .meta { font-size:.85rem; color:var(--muted); margin-bottom:20px; }
+    table { width:100%; border-collapse:collapse; background:var(--card); font-size:.92rem; }
+    th, td { border:1px solid var(--border); padding:8px 10px; text-align:left; vertical-align:top; }
+    code { background:var(--code); padding:1px 5px; border-radius:4px; }
+  </style>
+</head>
+<body>
+  <h1>旋轉武器對戰 — 實作報告</h1>
+  <div class="meta">2026-10-07 · 檔案：<code>prototype/WeaponBattle.html</code>（獨立網頁，直接用瀏覽器開啟）</div>
+
+  <h2>功能</h2>
+  <ul>
+    <li>正方形場地 640×640，兩名圓形角色分別在左上、右下對角。</li>
+    <li>按「開始」後朝場地中心出發（±15° 隨機偏角，避免永遠沿對角線來回），等速直線移動，碰牆反彈。</li>
+    <li>角色互撞時沿法線反彈、各自維持原速度。</li>
+    <li>每名角色身邊有旋轉武器，武器碰到對手身體即扣血；任一方血量歸零即停止並顯示勝方（同時歸零為平手）。</li>
+    <li>按鈕：開始／暫停／繼續、重播、重置、結束後「再來一場」。</li>
+  </ul>
+
+  <h2>第二版新增</h2>
+  <table>
+    <tr><th>功能</th><th>行為</th></tr>
+    <tr><td>武器格擋</td><td>雙方武器線段相交的瞬間，雙方旋轉方向同時反轉，交點冒出火花，面板統計「格擋次數」。
+      武器需分開後才能再次觸發，並有 0.1 秒冷卻避免同一次接觸來回反轉。</td></tr>
+    <tr><td>播放倍速</td><td>×0.5／×1／×2／×4／×8，可在戰鬥中切換。倍速只改變每幀跑幾個物理步，不影響計算結果。</td></tr>
+    <tr><td>固定種子重播</td><td>開場偏角改由種子亂數（mulberry32）決定。「重播」用剛才那場的種子從頭再跑；
+      「再來一場」自動換新種子；「換種子」手動產生；也可直接輸入。結束畫面會顯示該場種子。</td></tr>
+  </table>
+  <p>注意：重播一致的前提是<b>參數相同</b>；若戰鬥中途調整參數，重播結果會不同。</p>
+
+  <h2>可調參數（左右面板，各角色獨立）</h2>
+  <table>
+    <tr><th>參數</th><th>範圍</th><th>說明</th></tr>
+    <tr><td>武器</td><td>斧頭／刀</td><td>切換時套用該武器預設值</td></tr>
+    <tr><td>攻擊力</td><td>1–100</td><td>每次命中扣的血量</td></tr>
+    <tr><td>轉速</td><td>0–1080 °/s</td><td>開場 A 順時針、B 逆時針，格擋時反轉</td></tr>
+    <tr><td>武器數量</td><td>1–8</td><td>平均分佈在圓周上</td></tr>
+    <tr><td>武器長度</td><td>10–120 px</td><td>從身體邊緣往外算</td></tr>
+    <tr><td>血量、移動速度</td><td>50–500、0–400 px/s</td><td>對戰必要參數，一併開放調整</td></tr>
+  </table>
+  <p>參數在戰鬥中也可即時調整；血量在開始前調整會立即反映，戰鬥中調整則在下一場生效。</p>
+
+  <h2>武器預設值</h2>
+  <table>
+    <tr><th>武器</th><th>攻擊力</th><th>轉速</th><th>數量</th><th>長度</th><th>特性</th></tr>
+    <tr><td>斧頭</td><td>15</td><td>200 °/s</td><td>2</td><td>90</td><td>重擊、慢、長</td></tr>
+    <tr><td>刀</td><td>8</td><td>400 °/s</td><td>3</td><td>70</td><td>輕快、多把</td></tr>
+  </table>
+  <p>角色預設血量 100、速度 240 px/s。以 20 場快速模擬調校：勝負約 11:9，單場約 20–90 秒。
+     最初版本（角色較小、武器較短）單場要 3–10 分鐘，觀看性太差，因此放大了角色與武器。</p>
+  <p>加入格擋後以 30 個種子重新模擬：勝負 16:14，單場 11–143 秒（中位數約 63 秒），每場格擋約 15–32 次。
+     單場變長是因為許多攻擊被擋下，可用倍速觀看，預設值暫不調整。</p>
+
+  <h2>計算方式</h2>
+  <ul>
+    <li>固定物理步長 1/240 秒（與畫面更新率無關），高轉速下武器也不會「穿過」對手。</li>
+    <li>武器判定為線段（身體邊緣 → 武器末端），與對手圓形距離 ≤ 半徑即接觸。</li>
+    <li>武器「進入」對手時才造成一次傷害，需離開後才能再次命中，另有 0.2 秒冷卻防止邊界抖動連續扣血。</li>
+  </ul>
+
+  <h2>目前未做（可再擴充）</h2>
+  <ul>
+    <li>斧頭與刀目前只有外觀與預設數值不同，沒有特殊效果（提案見對話，待決定）。</li>
+  </ul>
+
+  <h2>驗證</h2>
+  <ul>
+    <li>瀏覽器實際執行：角色移動、反彈、武器旋轉、命中扣血與飄字、頭頂與面板血條皆正常。</li>
+    <li>以高攻擊力跑完整流程：血量歸零 → 停止、顯示「角色 B 獲勝」、按鈕變「再來一場」、統計數字正確。</li>
+    <li>決定性：同一種子連跑兩次結果完全相同（種子 12345 → A 勝、25.66 秒、命中 7/11、格擋 27）；
+      以 ×8 搭配不規則幀間隔播放、再以 ×0.5「重播」，結果仍完全一致。</li>
+    <li>畫面確認：格擋火花、倍速按鈕、種子欄位、格擋次數統計顯示正常。</li>
+  </ul>
+</body>
+</html>
