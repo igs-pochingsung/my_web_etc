@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>機敏資料掃描報告</title>
+<style>
+  body { font-family: "Microsoft JhengHei", system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; color: #222; }
+  h1 { border-bottom: 2px solid #333; padding-bottom: .3rem; }
+  h2 { margin-top: 2rem; }
+  table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+  th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f3f3f3; }
+  code { background: #f5f5f5; padding: 0 .25rem; border-radius: 3px; }
+  .high { color: #b00020; font-weight: bold; }
+  .mid { color: #b26a00; font-weight: bold; }
+  .low { color: #555; font-weight: bold; }
+  .ok { color: #1b7a1b; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>機敏資料掃描報告</h1>
+<p>掃描日期：2026-12-07　範圍：目前追蹤中的 44 個檔案（不含 prototype 單頁的遊戲內容與 tweetnacl.min.js）＋ 全部 git 歷史（含尚未 push 的 15 個 commit）。<br>
+報告中的密碼一律不列出明文。</p>
+
+<h2>結論</h2>
+<ul>
+  <li class="ok">目前的程式碼：沒有寫死的密碼、API key、私鑰或 Telegram token。連線資訊都放在被 .gitignore 排除的 <code>app/DBConnect.py</code>，或由環境變數提供。</li>
+  <li class="ok">尚未 push 的 15 個 commit：沒有機敏資料。</li>
+  <li class="high">已 push 的舊 commit 有 MongoDB Atlas 帳密明文，而且這組帳密目前仍在使用。</li>
+</ul>
+
+<h2>後續處理（同日）</h2>
+<ul>
+  <li><code>app/DBConnect.py</code> 改為從 <code>.env</code> 讀取全部帳密與密鑰並納入版控；<code>.env</code> 不 commit，欄位範本見 <code>.env.example</code>。</li>
+  <li>docker-compose 改用 <code>env_file: .env</code> 載入。</li>
+  <li><code>FLASK_SECRET</code> 未設定時改為每次啟動隨機產生。</li>
+  <li>舊 commit 中的 MongoDB 帳密仍需由帳號管理者更換密碼。</li>
+</ul>
+
+<h2>發現項目</h2>
+<table>
+  <tr><th>等級</th><th>位置</th><th>內容</th><th>建議</th></tr>
+  <tr>
+    <td class="high">高</td>
+    <td>git 歷史：<code>786d923</code> Initial commit、<code>31d313f</code>、<code>495fb7a</code>（已在 origin/master）中的 <code>app/FishTeeYanAnalyzeWeb.py</code></td>
+    <td>兩組 <code>mongodb+srv://game-logdb-test:&lt;密碼&gt;@…</code> 連線字串（<code>macross-platdb-test</code>、<code>game-alldb-test</code> 兩個 Atlas 叢集）。495fb7a 已從程式移除，但歷史仍可查到。</td>
+    <td>請 DBA / 帳號管理者更換 <code>game-logdb-test</code> 的密碼（這是唯一能真正止血的做法），再更新 .env 對應的 MONGO_URI_*_LOGDB。若要從歷史移除，需改寫歷史並 force push。</td>
+  </tr>
+  <tr>
+    <td class="mid">中</td>
+    <td><code>app/FishTeeYanAnalyzeWeb.py:103</code></td>
+    <td><code>app.secret_key</code> 在沒設 <code>FLASK_SECRET</code> 時，退回寫死的預設值 <code>"fish-analyze"</code>。</td>
+    <td>此模組是被主程式匯入的路由，主程式 OpenWebFlaskApp 並沒有用 Flask session（登入用自己的 cookie＋DB），實際風險低；若之後要用 Flask session，請改成必填環境變數或隨機值。</td>
+  </tr>
+  <tr>
+    <td class="low">低</td>
+    <td><code>AdAuth.py</code>、<code>docker-compose.yml</code>、AD 登入實作報告</td>
+    <td>公司 AD 伺服器位址、網域、信箱網域寫在程式預設值與 compose 中。<br><b>已處理：</b>改由 .env 的 LDAP_URL / LDAP_DOMAIN / MAIL_DOMAIN 提供，程式與文件不再寫死。</td>
+    <td>屬內網基礎設施資訊，不是帳密；repo 若為私有可接受。</td>
+  </tr>
+  <tr>
+    <td class="low">低</td>
+    <td><code>OpenWeb.py</code>、<code>SKILL.md</code>、<code>simple_account_input*.html</code></td>
+    <td>內網開發機 IP、對外開發機 IP（SifuLink 的 IP 清單）。<br>未移到 .env：IP 清單是 SifuLink 的功能資料，且舊版已在 GitHub 歷史中。</td>
+    <td>同上，內網／開發環境資訊。</td>
+  </tr>
+  <tr>
+    <td class="low">低</td>
+    <td><code>app/secrets/README.md</code></td>
+    <td>寫出 GCP 服務帳號金鑰的檔名（不含內容）。</td>
+    <td>只有檔名，無風險。</td>
+  </tr>
+</table>
+
+<h2>確認沒問題的項目</h2>
+<ul>
+  <li>Telegram Bot token / chat_id：只從環境變數讀取；<code>.env</code> 已加入 .gitignore。</li>
+  <li>GCP 服務帳號金鑰：JSON 在被排除的 <code>app/secrets/*.json</code>；根目錄的 zip 已加入 .gitignore。歷史中沒有出現過 <code>private_key</code>。</li>
+  <li>AD 登入：伺服器金鑰在啟動時隨機產生（<code>PrivateKey.generate()</code>），session 只存 token 的 SHA-256。</li>
+  <li>nginx 共用密鑰（X-Proxy-Secret）：由 DBConnect.py 提供，不在追蹤檔案中。</li>
+  <li><code>app/static/sifulink.zip</code>：只有一個 SKILL.md，沒有機敏資料。</li>
+  <li>全部歷史掃描：沒有 AWS / Google API key、PEM 私鑰、GitHub / Slack token。</li>
+</ul>
+
+<h2>掃描方式</h2>
+<ul>
+  <li>追蹤檔案：<code>git grep</code> 搜尋 password / secret / token / api_key / private_key 等關鍵字、含帳密的 URI（<code>scheme://user:pass@</code>）、常見金鑰格式（PEM、AKIA、AIza、Telegram bot token、ghp_、xox*）。</li>
+  <li>歷史：<code>git log --all -p</code> 以相同規則掃描，並用 <code>git log -G</code> 找出含帳密的 commit。</li>
+  <li>本報告未確認 GitHub repo 是公開或私有，請自行確認；若為公開，帳密應視為已外洩。</li>
+</ul>
+</body>
+</html>

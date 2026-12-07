@@ -16,6 +16,7 @@ FishTeeYanAnalyzeWeb.py
 from __future__ import annotations
 
 import os
+import secrets
 import time
 import traceback
 from bisect import bisect_right
@@ -100,7 +101,8 @@ DEFAULT_ASSET_MODE = os.getenv("ASSET_MODE", "delta_asset")  # delta_asset
 
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET", "fish-analyze")
+# 沒設 FLASK_SECRET 時每次啟動隨機產生，不用寫死的預設值
+app.secret_key = os.getenv("FLASK_SECRET") or secrets.token_hex(32)
 
 # Weapon 顏色對照（同圖表 weapon lanes）
 _WEAPON_COLOR_MAP = {

@@ -2,9 +2,12 @@
 __pycache__/
 *.pyc
 
-# Local DB connection overrides (do not commit secrets)
-app/DBConnect.py
-
 # BigQuery / GCP service account keys
 app/secrets/*.json
 *.json.bak
+
+# 帳密、密鑰等環境變數（docker-compose 以 env_file 載入；範本見 .env.example）
+.env
+
+# GCP 服務帳號金鑰壓縮檔
+macross-*.zip
