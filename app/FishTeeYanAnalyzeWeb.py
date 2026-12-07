@@ -49,11 +49,13 @@ INPUT_TZ_OFFSET_HOURS = int(os.getenv("INPUT_TZ_OFFSET_HOURS", "8"))
 PLAYTIME_SEARCH_DAYS = int(os.getenv("PLAYTIME_SEARCH_DAYS", "5"))
 PLAYTIME_SEARCH_DAYS_MAX = int(os.getenv("PLAYTIME_SEARCH_DAYS_MAX", "60"))
 
-_MACROSS = get_db_conn("FishTeeYanAnalyzeWeb", "macross-test")
-DEFAULT_MONGO_URI = str(_MACROSS.get("mongo_uri", "")).strip()
+# 預設環境：網址沒帶 db_env、或帶了未設定的環境時使用
+DEFAULT_DB_ENV = "sssapi-test"
+_DEFAULT_CFG = get_db_conn("FishTeeYanAnalyzeWeb", DEFAULT_DB_ENV)
+DEFAULT_MONGO_URI = str(_DEFAULT_CFG.get("mongo_uri", "")).strip()
 # 帳密請放在 MONGO_URI 內（例如 mongodb+srv://user:pwd@.../admin）。
 # 不要再使用舊版 `authenticate()`（PyMongo 4 已移除，會導致 "Database object is not callable"）。
-DEFAULT_MONGO_DB = str(_MACROSS.get("mongo_db", os.getenv("MONGO_DB", "BackendLog"))).strip()
+DEFAULT_MONGO_DB = str(_DEFAULT_CFG.get("mongo_db", os.getenv("MONGO_DB", "BackendLog"))).strip()
 
 
 # Mongo 連線預設：用 db_env 切換資料來源（供頁面上 bar 選單使用）
@@ -81,8 +83,8 @@ for _env in list_envs("FishTeeYanAnalyzeWeb"):
     if not _uri:
         continue
     DB_PRESETS[_env] = {"mongo_uri": _uri, "mongo_db": _db}
-if "macross-test" not in DB_PRESETS:
-    DB_PRESETS["macross-test"] = {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
+if DEFAULT_DB_ENV not in DB_PRESETS:
+    DB_PRESETS[DEFAULT_DB_ENV] = {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
 
 # 預先建立的 MongoDB handle（服務啟動時初始化兩套）
 _MONGO_DBS: dict[str, Any] = {}
@@ -2037,8 +2039,8 @@ def _handle_play_fish_analyze(
     brand_url_override=None,
     active_route_override=None,
 ):
-    db_env = (db_env_override or (request.args.get("db_env", "macross-test") or "macross-test")).strip()
-    preset = DB_PRESETS.get(db_env) or DB_PRESETS.get("macross-test") or {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
+    db_env = (db_env_override or (request.args.get("db_env", DEFAULT_DB_ENV) or DEFAULT_DB_ENV)).strip()
+    preset = DB_PRESETS.get(db_env) or DB_PRESETS.get(DEFAULT_DB_ENV) or {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
     mongo_uri = preset["mongo_uri"]
     mongo_db = preset["mongo_db"]
 
