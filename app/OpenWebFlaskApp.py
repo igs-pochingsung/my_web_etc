@@ -125,6 +125,7 @@ def _has_valid_prod_ack() -> bool:
     exp = _PROD_ACK_TOKENS.get(token)
     return bool(exp and exp > now)
 
+
 def _get_connect_prod():
     # 不依賴 connect_prod 參數（避免被繞過）
     # 規則：
@@ -146,8 +147,35 @@ def _get_connect_prod():
             return True
     except Exception:
         pass
+    try:
+        if str(request.path or "").startswith("/PlayerTrafficMonitorSssapiProd"):
+            return True
+    except Exception:
+        pass
+    try:
+        if str(request.path or "").startswith("/EventFishScheduleMacrossProd"):
+            return True
+    except Exception:
+        pass
+    try:
+        if str(request.path or "").startswith("/EventFishScheduleSssapiProd"):
+            return True
+    except Exception:
+        pass
+    try:
+        if str(request.path or "").startswith("/PlayFishAnalyzeSssapiProd"):
+            return True
+    except Exception:
+        pass
     ep = getattr(request, "endpoint", None)
-    if ep in ("kiosk_buffer_info_macross_prod", "kiosk_buffer_info_sssapi_prod"):
+    if ep in (
+        "kiosk_buffer_info_macross_prod",
+        "kiosk_buffer_info_sssapi_prod",
+        "event_fish_schedule_macross_prod",
+        "event_fish_schedule_sssapi_prod",
+        "player_traffic_monitor_sssapi_prod",
+        "play_fish_analyze_sssapi_prod",
+    ):
         return True
     return False
 
@@ -276,6 +304,106 @@ def prod_warning():
         ack_minutes=max(1, int(PROD_ACK_MAX_AGE_SEC // 60)),
         )
     )
+    return _no_cache(resp)
+
+
+# --- 遊戲監控工具（整合頁）設定 ---
+# 6 環境（依品牌分組），is_prod 決定是否跳氣泡警告
+GAME_MONITOR_ENVS = [
+    {"value": "sssapi-test",  "label": "SSSAPI · test", "is_prod": False},
+    {"value": "sssapi-stg",   "label": "SSSAPI · stg",  "is_prod": False},
+    {"value": "sssapi-prod",  "label": "SSSAPI · prod", "is_prod": True},
+    {"value": "macross-test", "label": "Macross · test", "is_prod": False},
+    {"value": "macross-stg",  "label": "Macross · stg",  "is_prod": False},
+    {"value": "macross-prod", "label": "Macross · prod", "is_prod": True},
+]
+
+# 各工具與 DB_CONN_INFO 的對應：
+# - conn_page：DBConnect.DB_CONN_INFO 的 key（用來動態判斷各 env 是否已設定連線）
+# - base_path：非正式環境(test/stg)用的參數路由（?db_env=<env>）
+# - prod_routes：正式環境(prod)專用路由（prod 需獨立 route，故仍需在此列出）
+_GM_TOOL_DEFS = [
+    {
+        "key": "kiosk_buffer",
+        "label": "Kiosk Buffer 資訊",
+        "conn_page": "BufferKioskInfoWeb",
+        "base_path": "/KioskBufferInfo",
+        "prod_routes": {
+            "macross-prod": "/KioskBufferInfoMacrossProd",
+            "sssapi-prod": "/KioskBufferInfoSssapiProd",
+        },
+    },
+    {
+        "key": "event_fish_schedule",
+        "label": "活動魚排程",
+        "conn_page": "EventFishScheduleWeb",
+        "base_path": "/EventFishSchedule",
+        "prod_routes": {
+            "macross-prod": "/EventFishScheduleMacrossProd",
+            "sssapi-prod": "/EventFishScheduleSssapiProd",
+        },
+    },
+    {
+        "key": "player_traffic",
+        "label": "玩家流量監控",
+        "conn_page": "FishPlayerInOutAnalyzeWeb",
+        "base_path": "/PlayerTrafficMonitor",
+        "prod_routes": {
+            "sssapi-prod": "/PlayerTrafficMonitorSssapiProd",
+        },
+    },
+    {
+        "key": "play_fish_analyze",
+        "label": "玩家遊玩狀況分析",
+        "conn_page": "FishTeeYanAnalyzeWeb",
+        "base_path": "/PlayFishAnalyze",
+        "prod_routes": {
+            "sssapi-prod": "/PlayFishAnalyzeSssapiProd",
+        },
+    },
+]
+
+
+def _build_game_monitor_tools():
+    """依 DB_CONN_INFO 動態判斷各工具在哪些環境已設定連線，回傳前端用的 tools。"""
+    tools = []
+    for d in _GM_TOOL_DEFS:
+        urls = {}
+        for env in list_envs(d["conn_page"]):
+            if env == "default":
+                continue
+            if not get_db_conn(d["conn_page"], env):
+                continue
+            if env.endswith("-prod"):
+                # 正式環境需有專用路由才點亮
+                route = d["prod_routes"].get(env)
+                if route:
+                    urls[env] = route
+            else:
+                urls[env] = f"{d['base_path']}?db_env={env}"
+        tools.append({"key": d["key"], "label": d["label"], "urls": urls})
+    return tools
+
+
+@app.route("/GameMonitor", methods=["GET"], endpoint="game_monitor")
+def game_monitor():
+    return render_template(
+        "GameMonitor.html",
+        brand_title="遊戲監控工具",
+        brand_url=url_for("index"),
+        active_route="game_monitor",
+        envs=GAME_MONITOR_ENVS,
+        tools=_build_game_monitor_tools(),
+    )
+
+
+@app.route("/GameMonitor/prod_ack", methods=["POST"], endpoint="game_monitor_prod_ack")
+def game_monitor_prod_ack():
+    """氣泡警告同意後發放正式機放行 token + cookie（短期內 iframe 內操作不重跳）。"""
+    _log_connect("ack", {"via": "game_monitor", "env": (request.form.get("env") or "").strip()})
+    token = _issue_prod_ack_token()
+    resp = make_response(jsonify({"token": token, "ttl_sec": PROD_ACK_TOKEN_TTL_SEC}))
+    _set_prod_ack_cookie(resp, token)
     return _no_cache(resp)
 
 

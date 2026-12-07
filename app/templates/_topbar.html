@@ -9,18 +9,6 @@
         <span class="badge topbar-badge">Mongo</span>
       </div>
 
-      {% if show_env_select %}
-      <div class="d-flex align-items-center gap-2">
-        <span class="small topbar-muted">環境</span>
-        <select class="form-select form-select-sm" name="db_env" id="db_env" aria-label="db env">
-          {% set env_list = (db_presets if db_presets else ['macross-test','sssapi-test']) %}
-          {% for env in env_list %}
-            <option value="{{ env }}" {% if db_env == env %}selected{% endif %}>{{ env }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% endif %}
-
       <div class="dropdown topbar-dropdown">
         <button class="btn btn-sm btn-outline-light d-flex align-items-center gap-2 topbar-menu-btn"
                 type="button"
@@ -37,39 +25,9 @@
         </button>
         <ul class="dropdown-menu dropdown-menu-end shadow-sm topbar-menu" id="topbarMenu" role="menu">
           <li>
-            <a class="dropdown-item {% if active_route == 'kiosk_buffer_info' %}active{% endif %}"
-               href="{{ url_for('kiosk_buffer_info', db_env=(db_env or 'macross-test')) }}">
-              Kiosk Buffer 資訊
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'kiosk_buffer_info_macross_prod' %}active{% endif %}"
-               href="{{ url_for('kiosk_buffer_info_macross_prod') }}">
-              [Macross正式環境]Kiosk Buffer 資訊
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'kiosk_buffer_info_sssapi_prod' %}active{% endif %}"
-               href="{{ url_for('kiosk_buffer_info_sssapi_prod') }}">
-              [Sssapi正式環境]Kiosk Buffer 資訊
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'event_fish_schedule' %}active{% endif %}"
-               href="{{ url_for('event_fish_schedule', db_env=(db_env or 'macross-test')) }}">
-              EventFishSchedule
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'event_fish_schedule_macross_prod' %}active{% endif %}"
-               href="{{ url_for('event_fish_schedule_macross_prod') }}">
-              [Macross正式環境]EventFishSchedule
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'event_fish_schedule_sssapi_prod' %}active{% endif %}"
-               href="{{ url_for('event_fish_schedule_sssapi_prod') }}">
-              [Sssapi正式環境]EventFishSchedule
+            <a class="dropdown-item {% if active_route == 'game_monitor' %}active{% endif %}"
+               href="{{ url_for('game_monitor') }}">
+              🎮 遊戲監控工具（整合）
             </a>
           </li>
           <li><hr class="dropdown-divider"></li>
@@ -83,12 +41,6 @@
             <a class="dropdown-item {% if active_route == 'experience_meeting_analyze' %}active{% endif %}"
                href="{{ url_for('experience_meeting_analyze', db_env=(db_env or 'macross-test')) }}">
               體驗會資料分析
-            </a>
-          </li>
-          <li>
-            <a class="dropdown-item {% if active_route == 'play_fish_analyze' %}active{% endif %}"
-               href="{{ url_for('play_fish_analyze', db_env=(db_env or 'macross-test')) }}">
-              魚機玩家遊玩狀況分析
             </a>
           </li>
           <li>
@@ -192,16 +144,6 @@
         if (e && e.key === 'Escape') closeMenu();
       });
 
-      var sel = document.getElementById('db_env');
-      if (sel) {
-        sel.addEventListener('change', function () {
-          try {
-            var url = new URL(window.location.href);
-            url.searchParams.set('db_env', sel.value);
-            window.location.href = url.toString();
-          } catch (e) {}
-        });
-      }
     });
   })();
 </script>
