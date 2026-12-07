@@ -24,6 +24,24 @@
           </span>
         </button>
         <ul class="dropdown-menu dropdown-menu-end shadow-sm topbar-menu" id="topbarMenu" role="menu">
+          {# 已用 AD 帳號登入：置頂 Hi，點擊進帳號管理；未登入：置頂「登入」，連到 5488 的登入頁 #}
+          {% if account_user %}
+          <li>
+            <a class="dropdown-item {% if active_route == 'account' %}active{% endif %}"
+               href="{{ url_for('account') }}">
+              👋 Hi, <span id="topbarAccountName">{{ account_display_name }}</span>
+            </a>
+          </li>
+          <li>
+            <a class="dropdown-item" href="#" id="topbarLogout">🚪 登出</a>
+          </li>
+          <li><hr class="dropdown-divider"></li>
+          {% elif account_login_url %}
+          <li>
+            <a class="dropdown-item" href="{{ account_login_url }}">🔑 登入</a>
+          </li>
+          <li><hr class="dropdown-divider"></li>
+          {% endif %}
           <li>
             <a class="dropdown-item {% if active_route == 'game_monitor' %}active{% endif %}"
                href="{{ url_for('game_monitor') }}">
@@ -49,6 +67,19 @@
               魚機注單模擬器
             </a>
           </li>
+          {# Prototype：只列帳號權限內的頁，開新分頁 #}
+          {% if account_prototypes %}
+          <li><hr class="dropdown-divider"></li>
+          <li><h6 class="dropdown-header">Prototype</h6></li>
+          {% for proto_name, proto_title in account_prototypes %}
+          <li>
+            <a class="dropdown-item" href="{{ url_for('prototype_page', name=proto_name) }}"
+               target="_blank" rel="noopener">
+              🧪 {{ proto_title }} ↗
+            </a>
+          </li>
+          {% endfor %}
+          {% endif %}
         </ul>
       </div>
     </div>
@@ -144,6 +175,19 @@
         if (e && e.key === 'Escape') closeMenu();
       });
 
+      var logout = document.getElementById('topbarLogout');
+      if (logout) {
+        logout.addEventListener('click', function (e) {
+          e.preventDefault();
+          fetch('{{ url_for("api_auth_logout") }}', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+          })
+            .then(function (r) { if (!r.ok) throw new Error(); window.location.href = '{{ url_for("index") }}'; })
+            .catch(function () { alert('登出失敗，請稍後再試'); });
+        });
+      }
     });
   })();
 </script>

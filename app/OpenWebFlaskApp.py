@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
+from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response, abort, send_from_directory, g
 import os
+import re
 from werkzeug.serving import WSGIRequestHandler
 import webbrowser
 from OpenWeb import getIpOption, getIpFromOption, getReportIpOptions, getUrl
@@ -11,6 +12,8 @@ import time
 import uuid
 import threading
 import hmac
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from DBConnect import get_connect_log_config, get_mongo_client, list_envs, get_db_conn, get_proxy_secret, DB_CONN_INFO
 from FishTeeYanAnalyzeWeb import init_play_fish_analyze_routes
@@ -18,6 +21,7 @@ from ExperienceMeetingAnalyzeWeb import init_experience_meeting_analyze_routes
 from BufferKioskInfoWeb import init_buffer_kiosk_info_routes
 from EventFishScheduleWeb import init_event_fish_schedule_routes
 from FishPlayerInOutAnalyzeWeb import init_player_traffic_monitor_routes
+import AdAuth
 
 app = Flask(__name__)
 
@@ -285,6 +289,56 @@ class _RealIpLogHandler(WSGIRequestHandler):
             message += " real_ip=%s"
             args += (env.get("HTTP_X_REAL_IP", "-"),)
         super().log(type, message, *args)
+
+
+# nginx 對外 port（經此進來才能辨識真實 IP）；AD 登入只開放走這個 port
+ACCOUNT_PROXY_PORT = 5488
+
+
+def _proxy_url(path):
+    """同 host、改走 nginx port 的網址。"""
+    host = request.host
+    hostname = host if host.endswith("]") else host.rsplit(":", 1)[0]  # 保留 IPv6 的 [::1]
+    return f"{request.scheme}://{hostname}:{ACCOUNT_PROXY_PORT}{path}"
+
+
+def _account_login_url():
+    """功能選單「登入」：5488 的登入頁，登入後回到目前這頁（cookie 不分 port，5487 也會是登入狀態）。"""
+    return _proxy_url(url_for("login", next=request.full_path.rstrip("?")))
+
+
+def _current_user():
+    """登入中的 AD 帳號（session cookie 對到 AdSessions）；未登入或 DB 異常為 None。"""
+    if "account_user" not in g:
+        try:
+            g.account_user = AdAuth.session_user(request.cookies.get(AdAuth.SESSION_COOKIE))
+        except Exception:
+            print("=== session lookup failed ===")
+            print(traceback.format_exc())
+            g.account_user = None
+    return g.account_user
+
+
+@app.context_processor
+def inject_account():
+    # 模板以 {% if account_user %} 決定是否顯示帳號相關功能（未登入時顯示「登入」）
+    username = _current_user()
+    if not username:
+        return {"account_user": None, "account_login_url": _account_login_url(), "account_display_name": None,
+                "account_prototypes": []}
+    try:
+        account = _load_account(username)
+        display_name = account["display_name"]
+        prototypes = _allowed_prototypes(account)
+    except Exception:
+        # DB 異常不影響頁面：功能列退回只顯示帳號，prototype 視同無權限
+        print("=== account load failed (topbar) ===")
+        print(traceback.format_exc())
+        display_name = username
+        prototypes = []
+    return {"account_user": username, "account_login_url": None, "account_display_name": display_name,
+            "account_prototypes": prototypes}
+
 
 @app.before_request
 def prod_warning_gate():
@@ -856,6 +910,237 @@ def fish_bet_win_simulator():
         db_env=(request.args.get("db_env", "macross-test") or "macross-test").strip(),
         db_presets=["macross-test", "sssapi-test"],
     )
+
+
+# --- 帳號（公司 AD 帳號登入；未登入時帳號相關頁一律 404，不顯示）---
+# UserInfo 文件：{_id: 流水號 id, username（AD 帳號，unique）, mail, nickname, points,
+#                 permissions: {prototype: [可看的 prototype 檔名]}, created_at, updated_at, last_login_at}
+# 舊版以 IP 當帳號的文件（只有 ip、沒有 username）保留在 DB 不動，不會再被讀到。
+ACCOUNT_NICKNAME_MAX_LEN = 30
+# 流水號計數器：同 DB 的 Counters collection，{_id: <user_collection 名稱>, seq: 目前最大 id}
+ACCOUNT_COUNTER_COLLECTION = "Counters"
+# 功能列每頁都會查帳號，DB 異常時不要讓頁面卡太久
+_ACCOUNT_DB_TIMEOUT_MS = 3000
+_USER_COL = None
+_USER_COL_LOCK = threading.Lock()
+
+
+def _get_user_collection():
+    """DB_CONN_INFO['my_web_etc'] 的使用者資料 collection（client 快取共用；首次建立 username 唯一索引）。"""
+    global _USER_COL
+    if _USER_COL is None:
+        with _USER_COL_LOCK:
+            if _USER_COL is None:
+                cfg = DB_CONN_INFO["my_web_etc"]
+                cli = get_mongo_client(
+                    cfg["mongo_uri"],
+                    tls=False,
+                    server_selection_timeout_ms=_ACCOUNT_DB_TIMEOUT_MS,
+                    connect_timeout_ms=_ACCOUNT_DB_TIMEOUT_MS,
+                    socket_timeout_ms=_ACCOUNT_DB_TIMEOUT_MS,
+                )
+                col = cli[cfg["mongo_db"]][cfg["user_collection"]]
+                # 舊版的 ip 唯一索引：AD 帳號文件沒有 ip 欄位，留著會讓第二個新帳號撞到 ip=null
+                if "ip_1" in col.index_information():
+                    col.drop_index("ip_1")
+                # 只對有 username 的文件唯一，舊的 IP 文件不受影響
+                col.create_index("username", unique=True,
+                                 partialFilterExpression={"username": {"$type": "string"}})
+                _USER_COL = col
+    return _USER_COL
+
+
+def _require_account_user():
+    username = _current_user()
+    if username is None:
+        abort(404)
+    return username
+
+
+def _account_view(doc):
+    nickname = doc.get("nickname", "")
+    return {
+        "id": doc["_id"],
+        "username": doc["username"],
+        "mail": doc.get("mail", ""),
+        "nickname": nickname,
+        "points": doc.get("points", 0),
+        "display_name": nickname or doc["username"],
+        # 可看的 prototype 頁（檔名不含 .html）；預設空 = 都看不到
+        "prototypes": list((doc.get("permissions") or {}).get("prototype") or []),
+    }
+
+
+def _load_account(username):
+    """取得帳號資料；此 AD 帳號首次出現時建立（配發流水號 id，暱稱空白、點數 0）。"""
+    col = _get_user_collection()
+    doc = col.find_one({"username": username})
+    if doc:
+        return _account_view(doc)
+    for _ in range(10):
+        seq = col.database[ACCOUNT_COUNTER_COLLECTION].find_one_and_update(
+            {"_id": col.name}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER,
+        )["seq"]
+        doc = {"_id": seq, "username": username, "nickname": "", "points": 0, "permissions": {"prototype": []},
+               "created_at": datetime.utcnow()}
+        try:
+            col.insert_one(doc)
+            return _account_view(doc)
+        except DuplicateKeyError:
+            # 同帳號同時建立：以先建立的為準（這次配發的流水號作廢）
+            existing = col.find_one({"username": username})
+            if existing:
+                return _account_view(existing)
+            # 流水號已被佔用（計數器落後於既有資料）：跳過這個號碼再配一次
+    raise RuntimeError("UserInfo 流水號配發失敗（Counters 落後太多）")
+
+
+def _safe_next(next_url):
+    """登入後只允許跳回本站路徑（擋掉 //evil.com、http://… 之類的外部網址）。"""
+    if not next_url or not next_url.startswith("/") or next_url.startswith("//") or "\\" in next_url \
+            or next_url.startswith(url_for("login")):
+        return url_for("index")
+    return next_url
+
+
+@app.route('/Login', methods=['GET'], endpoint="login")
+def login_page():
+    if get_client_ip() is None:
+        # 只能經 nginx（5488）登入：「同一來源錯 3 次」要用真實 IP 計算，直連 5487 大家都是 Docker 閘道 IP
+        return redirect(_proxy_url(request.full_path.rstrip("?")))
+    next_url = _safe_next(request.args.get("next"))
+    if _current_user():
+        return redirect(next_url)
+    return _no_cache(make_response(render_template(
+        "Login.html",
+        next_url=next_url,
+        # topbar context
+        brand_title="登入",
+        brand_url=url_for("index"),
+        active_route="login",
+    )))
+
+
+@app.route('/api/auth/challenge', methods=['POST'])
+def api_auth_challenge():
+    """登入前取得伺服器公鑰與一次性 challenge（前端用來加密密碼）。"""
+    if get_client_ip() is None:
+        abort(404)
+    return _no_cache(jsonify(AdAuth.new_challenge()))
+
+
+@app.route('/api/auth/login', methods=['POST'])
+def api_auth_login():
+    """JSON {username, client_public_key, nonce, ciphertext, next}；密碼只在這裡解開、bind 一次就丟。"""
+    source = get_client_ip()
+    if source is None:
+        abort(404)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "請以 JSON 格式送出"}), 400
+    try:
+        user = AdAuth.authenticate(data.get("username"), AdAuth.decrypt_password(data), source)
+        _load_account(user["username"])
+        _get_user_collection().update_one(
+            {"username": user["username"]}, {"$set": {"mail": user["mail"], "last_login_at": datetime.utcnow()}})
+        token = AdAuth.create_session(user["username"], source, request.headers.get("User-Agent"))
+    except AdAuth.AuthError as e:
+        return jsonify({"ok": False, "error": e.message}), e.status
+    except Exception:
+        # 自己接住：避免 debug 模式的錯誤頁把區域變數（含密碼）顯示出來
+        print("=== login failed ===")
+        print(traceback.format_exc())
+        return jsonify({"ok": False, "error": "登入失敗，請稍後再試"}), 500
+    resp = jsonify({"ok": True, "next": _safe_next(data.get("next"))})
+    resp.set_cookie(AdAuth.SESSION_COOKIE, token, max_age=AdAuth.SESSION_MAX_AGE_SEC,
+                    httponly=True, samesite="Lax", secure=request.is_secure)
+    return _no_cache(resp)
+
+
+@app.route('/api/auth/logout', methods=['POST'])
+def api_auth_logout():
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "請以 JSON 格式送出"}), 400
+    try:
+        AdAuth.delete_session(request.cookies.get(AdAuth.SESSION_COOKIE))
+    except Exception:
+        print("=== logout failed ===")
+        print(traceback.format_exc())
+        return jsonify({"ok": False, "error": "登出失敗，請稍後再試"}), 500
+    resp = jsonify({"ok": True})
+    resp.delete_cookie(AdAuth.SESSION_COOKIE)
+    return resp
+
+
+@app.route('/Account', methods=['GET'], endpoint="account")
+def account_page():
+    username = _require_account_user()
+    return render_template(
+        "Account.html",
+        account=_load_account(username),
+        nickname_max_len=ACCOUNT_NICKNAME_MAX_LEN,
+        # topbar context
+        brand_title="帳號管理",
+        brand_url=url_for("index"),
+        active_route="account",
+    )
+
+
+@app.route('/api/account', methods=['POST'])
+def api_account_update():
+    """更新暱稱（點數唯讀，不開放自行修改）。只收 JSON，避免跨站表單直接送出。"""
+    username = _require_account_user()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "請以 JSON 格式送出"}), 400
+    nickname = str(data.get("nickname") or "").strip()
+    if len(nickname) > ACCOUNT_NICKNAME_MAX_LEN:
+        return jsonify({"ok": False, "error": f"暱稱最多 {ACCOUNT_NICKNAME_MAX_LEN} 字"}), 400
+    try:
+        account = _load_account(username)
+        _get_user_collection().update_one(
+            {"_id": account["id"]},
+            {"$set": {"nickname": nickname, "updated_at": datetime.utcnow()}},
+        )
+        return jsonify({"ok": True, "account": _load_account(username)})
+    except Exception:
+        print("=== account update failed ===")
+        print(traceback.format_exc())
+        return jsonify({"ok": False, "error": "儲存失敗，請稍後再試"}), 500
+
+
+# --- Prototype 單頁（repo 的 prototype/；Docker 內掛載為 /prototype）---
+# 只有帳號 permissions.prototype 有列到的頁才會出現在功能列、才能開啟；其餘一律 404
+PROTOTYPE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prototype")
+
+
+def _list_prototypes():
+    """{檔名(不含 .html): 頁面 <title>}；新增 html 到資料夾即自動列入。"""
+    pages = {}
+    if not os.path.isdir(PROTOTYPE_DIR):
+        return pages
+    for fn in sorted(os.listdir(PROTOTYPE_DIR)):
+        name, ext = os.path.splitext(fn)
+        if ext.lower() != ".html":
+            continue
+        with open(os.path.join(PROTOTYPE_DIR, fn), encoding="utf-8", errors="ignore") as f:
+            m = re.search(r"<title>(.*?)</title>", f.read(4096), re.I | re.S)
+        pages[name] = (m.group(1).strip() if m else "") or name
+    return pages
+
+
+def _allowed_prototypes(account):
+    """此帳號可看的 prototype：[(檔名, 標題)]，依資料夾順序。"""
+    allowed = set(account["prototypes"])
+    return [(name, title) for name, title in _list_prototypes().items() if name in allowed]
+
+
+@app.route('/Prototype/<name>', methods=['GET'], endpoint="prototype_page")
+def prototype_page(name):
+    username = _require_account_user()
+    if name not in dict(_allowed_prototypes(_load_account(username))):
+        abort(404)
+    return send_from_directory(PROTOTYPE_DIR, f"{name}.html")
 
 
 @app.route('/pocSIFU/setArk', methods=['GET', 'POST'])

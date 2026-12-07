@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>公司 AD 帳號登入 — 實作報告</title>
+  <style>
+    :root { --bg:#f7f8fa; --card:#fff; --text:#1a1a1a; --muted:#555; --border:#e2e5ea; --code:#f0f2f5; --ok:#15803d; --warn:#b45309; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#14171d; --card:#1d2129; --text:#e6e9ef; --muted:#9099ab; --border:#303643; --code:#262b35; --ok:#4ade80; --warn:#fbbf24; }
+    }
+    body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text);
+           line-height:1.6; max-width:900px; margin:0 auto; padding:24px 16px 64px; }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    h2 { font-size:1.1rem; margin:28px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    p, li { color:var(--muted); }
+    .meta { font-size:.85rem; color:var(--muted); margin-bottom:20px; }
+    .scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; background:var(--card); font-size:.9rem; }
+    th, td { border:1px solid var(--border); padding:7px 9px; text-align:left; vertical-align:top; }
+    code { background:var(--code); padding:1px 5px; border-radius:4px; word-break:break-all; }
+    pre { background:var(--code); padding:10px 12px; border-radius:6px; overflow-x:auto; font-size:.85rem; }
+    .ok { color:var(--ok); font-weight:600; }
+    .warn { color:var(--warn); font-weight:600; }
+  </style>
+</head>
+<body>
+  <h1>公司 AD 帳號登入 — 實作報告</h1>
+  <div class="meta">2026-11-20 · 把原本「以 IP 當帳號」改成公司 AD 帳號登入（LDAPS），帳號資料改以 AD 帳號為準</div>
+
+  <h2>決定事項</h2>
+  <div class="scroll"><table>
+    <tr><th>項目</th><th>決定</th></tr>
+    <tr><td>舊的 IP 帳號資料</td><td>不接收。<code>UserInfo</code> 改以 AD 帳號（<code>username</code>）為唯一鍵，第一次 AD 登入一律開新帳號；舊的 IP 文件留在 DB 不動、不會再被讀到。需要的話（暱稱、點數、prototype 權限）請手動搬。</td></tr>
+    <tr><td>登入入口</td><td>只能從 5488（nginx）登入。直連 5487 開 <code>/Login</code> 會轉到 5488；登入 API 在 5487 一律回 404。理由：5487 所有人的來源 IP 都是 Docker 閘道 172.18.0.1，「同一來源錯 3 次」會變成一人錯 3 次、全部人被鎖。cookie 不分 port，所以登入後 5487 也是登入狀態。</td></tr>
+  </table></div>
+
+  <h2>流程</h2>
+<pre>瀏覽器（5488）                          Flask                                  公司 AD（LDAP_URL）
+ 1. POST /api/auth/challenge  ───────►  回傳 伺服器公鑰 + 一次性 challenge（2 分鐘）
+ 2. tweetnacl box 加密 {password, challenge}（臨時金鑰）
+ 3. POST /api/auth/login  ──────────►  解密 → 驗帳號格式 → 擋空密碼(400) → 錯誤次數(429)
+                                        simple bind 帳號@LDAP_DOMAIN  ─────►  成功 / 49 → 401 / 連不到 → 502
+                                        同一條連線搜尋 sAMAccountName  ─────►  mail、userAccountControl
+                                        mail 非 @MAIL_DOMAIN → 403；停用 → 403
+                                        離職檢查：其他已綁定帳號一次查回，找不到/停用 → 撤銷
+                                        建 session（DB 只存 token 的 SHA-256）→ Set-Cookie（HttpOnly, SameSite=Lax）</pre>
+
+  <h2>規格對照</h2>
+  <div class="scroll"><table>
+    <tr><th>規格</th><th>做法</th></tr>
+    <tr><td>LDAPS、網域、base DN</td><td><code>LDAP_URL</code>、<code>LDAP_DOMAIN</code>、<code>MAIL_DOMAIN</code> 三個環境變數，值放在專案根目錄的 <code>.env</code>（不 commit，程式內不寫預設值；未設定時登入回 502「AD 登入未設定」）；base DN 由 <code>LDAP_DOMAIN</code> 推出（例：<code>a.local</code> → <code>dc=a,dc=local</code>）。</td></tr>
+    <tr><td>自簽憑證</td><td>只在連 AD 的 <code>ldap3.Tls(validate=ssl.CERT_NONE)</code> 關掉憑證驗證（Python 版的 <code>rejectUnauthorized: false</code>），其他連線不受影響。</td></tr>
+    <tr><td>bind 驗證</td><td><code>帳號@LDAP_DOMAIN</code> + 密碼 simple bind；AD 回 49（invalidCredentials，含鎖定/停用/過期）→ 401；連線錯誤或其他結果碼 → 502。</td></tr>
+    <tr><td>空密碼</td><td>bind 前就回 400（伺服器端檢查，前端也擋）。</td></tr>
+    <tr><td>搜尋 mail / userAccountControl</td><td>bind 成功後用同一條連線以 <code>sAMAccountName</code> 搜尋（關閉 referral）。mail 不以 <code>@MAIL_DOMAIN</code> 結尾（不分大小寫）→ 403；<code>userAccountControl &amp; 2</code> → 403「這個帳號已停用」。</td></tr>
+    <tr><td>帳號格式</td><td>去前後空白、轉小寫，只允許 <code>a-z 0-9 . _ -</code>、最長 64 字，否則 400。搜尋時另外做 LDAP filter 跳脫。</td></tr>
+    <tr><td>密碼不保存</td><td>只在 <code>authenticate()</code> 內用來 bind 一次；bind 後清掉 ldap3 連線上的密碼欄位、不寫檔、不寫 log。登入 API 自己接住所有例外，避免 debug 模式的錯誤頁把區域變數（含密碼）顯示出來。測試後檢查容器 log：測試用的密碼字串出現 0 次。</td></tr>
+    <tr><td>沒有 HTTPS 時加密</td><td>伺服器啟動時產生 NaCl 金鑰對（只在記憶體，重啟就換），前端用 tweetnacl <code>box</code> 加密。明文裡帶一次性 challenge，攔到的密文重送會被拒（400）。目前一律加密，沒有做「有 HTTPS 時省略」的分支。tweetnacl 1.0.3 放在 <code>app/static/vendor/</code>，下載時已核對 npm 官方 integrity（sha512 相符）。</td></tr>
+    <tr><td>失敗次數限制</td><td>同一帳號或同一來源（nginx 帶來的真實 IP）15 分鐘內錯 3 次（只算 401）→ 先回 429，不再連 AD。帳號登入成功會清掉該帳號的計數。</td></tr>
+    <tr><td>登入後只記綁定</td><td><code>my_web_etc.AdSessions</code>：<code>{_id: token 的 SHA-256, username, ip, user_agent, created_at}</code>。cookie <code>my_web_etc_session</code>，30 天到期（TTL 索引自動清除）。</td></tr>
+    <tr><td>離職處理</td><td>每次有人登入成功，用同一條 AD 連線把其他已綁定帳號分批（每批 50 個）一次查回，找不到或已停用就撤銷。查詢失敗時這次不撤銷任何人（避免 AD 異常時把大家踢掉），也不影響本人登入。</td></tr>
+    <tr><td>管理者指令</td><td>見下方「管理者指令」。</td></tr>
+    <tr><td>錯誤訊息</td><td>401 帳號或密碼不對／403 這個帳號沒有公司信箱／429 錯太多次，15 分鐘後再試／502 連不到公司 AD。另有 400（格式、空密碼、登入頁過期）與 403「這個帳號已停用」。</td></tr>
+  </table></div>
+
+  <h2>變更檔案</h2>
+  <div class="scroll"><table>
+    <tr><th>檔案</th><th>內容</th></tr>
+    <tr><td><code>app/AdAuth.py</code>（新增）</td><td>AD 驗證、密碼解密、失敗次數、session、離職檢查、管理者指令</td></tr>
+    <tr><td><code>app/OpenWebFlaskApp.py</code></td><td>新增 <code>/Login</code>、<code>/api/auth/challenge</code>、<code>/api/auth/login</code>、<code>/api/auth/logout</code>；帳號改由 session 判斷（<code>_current_user()</code>、<code>_require_account_user()</code>），<code>UserInfo</code> 改以 <code>username</code> 查詢與建立；模板變數 <code>account_ip</code> 改名 <code>account_user</code></td></tr>
+    <tr><td><code>app/templates/Login.html</code>（新增）</td><td>登入頁（加密後送出）</td></tr>
+    <tr><td><code>app/templates/_topbar.html</code></td><td>登入後顯示「Hi」與「🚪 登出」；未登入的「🔑 登入」改連 5488 的登入頁，登入後回到原頁</td></tr>
+    <tr><td><code>app/templates/Account.html</code></td><td>「連線 IP」改為「AD 帳號」與「公司信箱」</td></tr>
+    <tr><td><code>app/static/vendor/tweetnacl-1.0.3.min.js</code>（新增）</td><td>前端加密函式庫（含 LICENSE）</td></tr>
+    <tr><td><code>requirements.txt</code></td><td>新增 <code>ldap3==2.9.1</code>、<code>PyNaCl==1.5.0</code>（Alpine 有現成 wheel）；映像檔已重建</td></tr>
+    <tr><td><code>docker-compose.yml</code></td><td>以 <code>env_file</code> 載入 <code>.env</code>（三個 AD 環境變數放在 .env）</td></tr>
+  </table></div>
+
+  <h2>資料庫變動</h2>
+  <ul>
+    <li><code>UserInfo</code> 的舊索引 <code>ip_1</code>（ip 唯一）已刪除：AD 帳號文件沒有 ip 欄位，留著會讓第二個新帳號撞到 <code>ip=null</code>。改建 <code>username_1</code>（只對有 username 的文件唯一）。程式第一次連線時自動處理，其他人的 DB 也一樣。</li>
+    <li>新文件格式：<code>{_id: 流水號, username, mail, nickname, points, permissions: {prototype: []}, created_at, updated_at, last_login_at}</code>。</li>
+    <li><span class="warn">發現的舊問題：</span><code>Counters</code> 的 <code>UserInfo</code> 計數是 1，但 DB 已經有 <code>_id</code> 1 和 2 兩筆舊 IP 文件，下一個新帳號會撞號，原本的程式會因此出錯。已改成撞號時跳過該號碼再配一次，所以第一個 AD 帳號會是 #3。計數器資料本身沒有動。</li>
+  </ul>
+  <p>開放 prototype 權限的寫法改為以帳號查詢：</p>
+<pre>use my_web_etc
+db.UserInfo.updateOne({username: "帳號"}, {$set: {"permissions.prototype": ["TopBattle", "TypeMusic"]}})</pre>
+
+  <h2>管理者指令</h2>
+<pre>docker compose exec web python AdAuth.py sessions          # 列出已綁定的帳號、裝置數、最近登入
+docker compose exec web python AdAuth.py revoke &lt;帳號&gt;     # 撤銷該帳號的所有登入</pre>
+
+  <h2>測試結果</h2>
+  <p>測試只用假帳號與錯誤密碼。需要 AD 驗證成功的部分（登入、離職檢查、撤銷）是把 AD 的 bind/搜尋換成假資料，其餘（Flask 路由、加密、Mongo）都是真的。AD 屬性解析另外用 ldap3 內建的 mock 伺服器測試。</p>
+  <div class="scroll"><table>
+    <tr><th>項目</th><th>結果</th></tr>
+    <tr><td>連真的 AD（經 5488）：5487 轉址、5487 API 404、格式錯誤 400、超過 64 字 400、空密碼 400、密文被竄改 400、未配發的 challenge 400、假帳號錯密碼 401、同一份密文重送 400、同帳號錯 3 次後 429（大寫帳號視為同一個）、同來源換帳號 429</td><td class="ok">17/17 通過</td></tr>
+    <tr><td>容器內連 AD 60 次（30 次同時、30 次依序）</td><td class="ok">全部 401，每次約 0.03 秒</td></tr>
+    <tr><td>登入流程（AD 用假資料）：非公司信箱 403、登入成功、cookie 為 HttpOnly、DB 不存明碼 token、/Account 顯示帳號與信箱、同一 cookie 在 5487 也有效、改暱稱、已登入開 /Login 會轉回原頁、擋掉外部網址轉址、第二個新帳號可建立、離職檢查查詢失敗時不撤銷任何人且本人仍可登入、找不到與停用的帳號被撤銷、在職帳號保留、指令 revoke / sessions、撤銷後 cookie 失效、登出</td><td class="ok">26/26 通過；測試資料已清除，計數器還原</td></tr>
+    <tr><td>AD 屬性解析（ldap3 mock）：帳號大小寫、信箱網域大小寫、514 判定為停用、沒有 mail 的帳號</td><td class="ok">通過</td></tr>
+    <tr><td>瀏覽器實測：5487 開登入頁轉到 5488，假帳號送出後顯示「帳號或密碼不對」並清空密碼欄</td><td class="ok">通過</td></tr>
+    <tr><td>容器 log 搜尋測試用密碼字串</td><td class="ok">0 筆</td></tr>
+  </table></div>
+
+  <h2>測試中修正的問題</h2>
+  <ul>
+    <li><b>AD 屬性格式：</b>為了速度沒有讀 AD schema，這時 ldap3 會把每個屬性都回成字串 list（例如 <code>['514']</code>）。原本的寫法會讓所有員工都被判成「沒有公司信箱」，停用判斷也不會生效。已改成取第一個值再判斷，並用 mock 伺服器驗證。</li>
+    <li><b>流水號撞號：</b>見「資料庫變動」。</li>
+    <li><b>原因不明的 502：</b>第一輪測試有一次回 502（連不到 AD），之後重試 60 次都沒有再出現。已加上 log：之後回 502 時會記下錯誤類型或 AD 結果碼（不含密碼），出現時可以從 <code>docker logs</code> 查原因。</li>
+  </ul>
+
+  <h2>尚未驗證</h2>
+  <ul>
+    <li><span class="warn">真實帳號登入成功</span>：需要真的帳密，請用自己的帳號在 <code>http://&lt;主機&gt;:5488/Login</code> 試一次，確認能登入、/Account 顯示信箱，並用 <code>AdAuth.py sessions</code> 看到自己。</li>
+    <li>用一般員工帳號 bind 後，能否搜尋到其他人的 <code>mail</code> / <code>userAccountControl</code>：AD 預設允許，但如果公司有收權限，離職檢查會查不到別人。程式設計成查詢失敗就不撤銷，但如果只是「查不到」（沒有錯誤），會被當成離職而撤銷。第一次真實登入後建議看一下 log 有沒有「AD 離職檢查：撤銷」。</li>
+  </ul>
+
+  <h2>注意事項</h2>
+  <ul>
+    <li><b>沒有 HTTPS 時，加密只保護密碼。</b>登入後的 session cookie 還是明文傳送，同網段的人攔到 cookie 就能冒用（直到撤銷或 30 天到期）。要完整保護需要 HTTPS（例如在 nginx 加 TLS），加了之後 cookie 會自動帶 <code>Secure</code>。</li>
+    <li>Python 字串不能從記憶體抹除，「用完就丟」的意思是程式不再保留任何參照，等垃圾回收釋放。</li>
+    <li>失敗次數與伺服器金鑰都只在記憶體：容器重啟或 debug 模式重新載入程式時會重置（金鑰換新只會讓正在輸入的人需要再按一次登入）。</li>
+    <li>session 30 天到期是我自訂的，規格沒有寫；要改請調整 <code>AdAuth.SESSION_MAX_AGE_SEC</code>。</li>
+    <li>nginx 重開機不會自動啟動；這次測試時 5488 是關的，已手動啟動 <code>D:\_Tool\nginx-1.22.0\nginx.exe</code>。5488 關閉時沒人能登入（已登入的人不受影響）。</li>
+  </ul>
+</body>
+</html>
