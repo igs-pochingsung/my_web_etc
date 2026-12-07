@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>取得用戶端 IP — 實作報告</title>
+  <style>
+    :root { --bg:#f7f8fa; --card:#fff; --text:#1a1a1a; --muted:#555; --border:#e2e5ea; --code:#f0f2f5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#14171d; --card:#1d2129; --text:#e6e9ef; --muted:#9099ab; --border:#303643; --code:#262b35; }
+    }
+    body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text);
+           line-height:1.6; max-width:900px; margin:0 auto; padding:24px 16px 64px; }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    h2 { font-size:1.1rem; margin:28px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    p, li { color:var(--muted); }
+    .meta { font-size:.85rem; color:var(--muted); margin-bottom:20px; }
+    .scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; background:var(--card); font-size:.9rem; }
+    th, td { border:1px solid var(--border); padding:7px 9px; text-align:left; vertical-align:top; }
+    code { background:var(--code); padding:1px 5px; border-radius:4px; word-break:break-all; }
+    pre { background:var(--code); padding:10px 12px; border-radius:6px; overflow-x:auto; font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <h1>取得用戶端 IP（nginx 反向代理）— 實作報告</h1>
+  <div class="meta">2026-10-07 · 目的：以連線 IP 作為帳號存放個人設定；只有能辨識來源 IP 時才啟用</div>
+
+  <h2>問題</h2>
+  <p>Flask 跑在 Windows Docker Desktop 容器內，經 port 轉發後來源 IP 遺失；容器 log 最近 186 筆請求的來源全部是 <code>172.18.0.1</code>（Docker 閘道），無法分辨使用者。</p>
+
+  <h2>架構：雙 port 並存</h2>
+  <pre>5487  瀏覽器 ──────────────────────────────► Docker 容器 Flask   client_ip = None（個人設定關閉）
+5488  瀏覽器 ──► nginx（Windows 主機）──► 127.0.0.1:5487 ──► Flask   client_ip = 真實 IP（個人設定啟用）
+                 └ 加上 X-Real-IP 與 X-Proxy-Secret（共用密鑰）</pre>
+  <p>兩個 port 進到容器的來源 IP 都是 Docker 閘道，Flask 無法從連線本身分辨；也不能只看 <code>X-Forwarded-For</code>，因為直連 5487 的人可以自行偽造。因此 nginx 會附上只有 nginx 與 Flask 知道的密鑰 header，Flask 確認密鑰相符後才採用 nginx 提供的 IP。</p>
+
+  <h2>變更內容</h2>
+  <div class="scroll"><table>
+    <tr><th>檔案</th><th>變更</th></tr>
+    <tr><td><code>app/OpenWebFlaskApp.py</code></td><td>新增 <code>get_client_ip()</code>：密鑰相符就回傳 <code>X-Real-IP</code>，否則回傳 <code>None</code>（使用 <code>hmac.compare_digest</code> 比對）。另外新增 context processor，讓所有模板都能使用 <code>account_ip</code>。存取 log 改用自訂的 <code>_RealIpLogHandler</code>：密鑰相符時在結尾附上 <code>real_ip=…</code>（連線來源仍是 <code>172.18.0.1</code>，但看得出真實 IP）</td></tr>
+    <tr><td><code>app/DBConnect.py</code>（gitignore）</td><td>新增 <code>PROXY_SHARED_SECRET</code> 與 <code>get_proxy_secret()</code>，可用環境變數 <code>PROXY_SHARED_SECRET</code> 覆寫；設為空字串即全部關閉</td></tr>
+    <tr><td><code>docker-compose.yml</code></td><td>維持原樣（<code>5487:5487</code>）</td></tr>
+    <tr><td><code>D:\_Tool\nginx-1.22.0\conf\nginx.conf</code></td><td>監聽 5488 並轉發到 127.0.0.1:5487；一律覆寫 <code>X-Real-IP</code>、<code>X-Forwarded-For</code>，並帶上 <code>X-Proxy-Secret</code>；逾時放寬到 600 秒。原本的預設設定（port 80 已被 Windows 系統佔用，無法啟動）已備份為 <code>nginx.conf.bak</code></td></tr>
+  </table></div>
+
+  <h2>驗證結果</h2>
+  <div class="scroll"><table>
+    <tr><th>測試</th><th>結果</th></tr>
+    <tr><td><code>http://127.0.0.1:5487/</code></td><td>200</td></tr>
+    <tr><td><code>http://127.0.0.1:5488/</code>（經 nginx）</td><td>200</td></tr>
+    <tr><td><code>get_client_ip()</code>：帶正確密鑰</td><td>回傳 X-Real-IP 的值</td></tr>
+    <tr><td><code>get_client_ip()</code>：沒有密鑰，偽造 X-Forwarded-For / X-Real-IP</td><td><code>None</code></td></tr>
+    <tr><td><code>get_client_ip()</code>：密鑰錯誤</td><td><code>None</code></td></tr>
+    <tr><td>Docker log：經 5488</td><td><code>172.18.0.1 … "GET / HTTP/1.0" 200 - real_ip=127.0.0.1</code></td></tr>
+    <tr><td>Docker log：直連 5487，偽造非 ASCII 密鑰與 X-Real-IP</td><td>200，沒有附上 <code>real_ip</code>，也沒有出現例外</td></tr>
+    <tr><td>Windows 防火牆</td><td><code>D:\_tool\nginx-1.22.0\nginx.exe</code> 已有網域網路的允許規則（不限 port）</td></tr>
+  </table></div>
+  <p>判定函式是在容器內用 Flask test request 測試的；尚未從其他電腦經 5488 實際連線並確認抓到的 IP。等個人設定頁面完成後，可以直接在頁面上看到 IP 來確認。</p>
+
+  <h2>帳號管理頁（2026-10-07 新增）</h2>
+  <div class="scroll"><table>
+    <tr><th>項目</th><th>內容</th></tr>
+    <tr><td>入口</td><td>功能選單<b>置頂</b>的「👋 Hi, 使用者#&lt;IP 末碼&gt;」（有暱稱時顯示暱稱），點擊進帳號管理；只有 <code>account_ip</code> 有值（經 5488）時才顯示。原本選單底部的「👤 帳號管理」已移除（2026-10-08）</td></tr>
+    <tr><td>頁面 / API</td><td><code>GET /Account</code>、<code>POST /api/account</code>（JSON <code>{"nickname": "…"}</code>）。無法辨識 IP 時一律回 404，不透露功能存在</td></tr>
+    <tr><td>資料位置</td><td><code>DB_CONN_INFO["my_web_etc"]</code> 的 <code>mongo_uri</code> / <code>mongo_db</code> / <code>user_collection</code>（目前為 <code>my_web_etc.UserInfo</code>）</td></tr>
+    <tr><td>文件格式</td><td><code>{_id: 流水號 id, ip, nickname: "", points: 0, created_at, updated_at}</code>。<b>流水號 id 為帳號唯一識別</b>（2026-10-08 改版），<code>ip</code> 有唯一索引；之後換 IP 只要改 <code>ip</code> 欄位，帳號不變。流水號由同 DB 的 <code>Counters</code> collection（<code>{_id: "UserInfo", seq}</code>）以 <code>$inc</code> 配發，不會重號。可辨識 IP 的任何頁面第一次載入時自動建立</td></tr>
+    <tr><td>舊資料轉換</td><td>原本以 IP 為 <code>_id</code> 的 <code>192.168.121.86</code> 已轉成 id 1，保留原欄位與建立時間</td></tr>
+    <tr><td>暱稱</td><td>可自行修改，會去除前後空白，最多 30 字</td></tr>
+    <tr><td>點數</td><td><b>唯讀</b>，預設 0，使用者無法自行修改。之後需要加點或扣點時，再另外做管理功能或直接改 DB</td></tr>
+    <tr><td>防護</td><td>API 只接受 JSON，其他網站的表單無法直接跨站送出修改</td></tr>
+  </table></div>
+  <p>2026-10-08 測試：5488 置頂顯示「Hi, 使用者#1」（127.0.0.1 末碼為 1），改暱稱後顯示「Hi, 小明」，清空後退回「使用者#1」；在帳號頁儲存暱稱後，功能列名稱會即時更新；5487 只顯示「登入」。測試建立的 id 2 已刪除，計數器還原為 1。</p>
+  <p>測試結果：5487 直連時 <code>/Account</code> 與 <code>/api/account</code> 都回 404，選單沒有入口，偽造 header 也一樣 404。5488 頁面可以正常開啟，暱稱能儲存並重新讀取；超過 30 字、非 JSON 送出都回 400。測試時建立的 <code>127.0.0.1</code> 文件已刪除。</p>
+
+  <h2>功能選單「登入」（2026-10-08 新增）</h2>
+  <p>無法辨識 IP 時（直連 5487），功能選單最上方會顯示「🔑 登入」，連到<b>同一頁、同 host、相同路徑與 query 參數</b>，只把 port 換成 5488（<code>_account_login_url()</code>，port 設定在 <code>ACCOUNT_PROXY_PORT</code>）。可以辨識 IP 時不顯示「登入」，改顯示置頂的「👋 Hi, …」。</p>
+  <div class="scroll"><table>
+    <tr><th>目前網址</th><th>登入連結</th></tr>
+    <tr><td><code>http://127.0.0.1:5487/</code></td><td><code>http://127.0.0.1:5488/</code></td></tr>
+    <tr><td><code>http://127.0.0.1:5487/FishBetWinSimulator?db_env=sssapi-test</code></td><td><code>http://127.0.0.1:5488/FishBetWinSimulator?db_env=sssapi-test</code></td></tr>
+    <tr><td><code>http://172.17.48.1:5487/FishBetWinSimulator</code></td><td><code>http://172.17.48.1:5488/FishBetWinSimulator</code></td></tr>
+    <tr><td><code>http://127.0.0.1:5488/…</code></td><td>不顯示（改顯示 Hi, …）</td></tr>
+  </table></div>
+  <p>瀏覽器實測：點「登入」後跳到同一頁的 5488，選單改為顯示 Hi, …。</p>
+
+  <h2>Prototype 單頁與權限（2026-10-08 新增）</h2>
+  <div class="scroll"><table>
+    <tr><th>項目</th><th>內容</th></tr>
+    <tr><td>權限欄位</td><td>使用者資料新增 <code>permissions: {prototype: ["TopBattle", …]}</code>，填 <code>prototype/</code> 內的 HTML 檔名（不含 <code>.html</code>）。<b>預設為空 = 全部看不到</b>；新帳號建立時就會帶空的權限，id 1 也已補上這個欄位</td></tr>
+    <tr><td>功能列</td><td>選單底部的「Prototype」區塊，只列出有權限、而且檔案確實存在的頁面，名稱取自頁面 <code>&lt;title&gt;</code>，點擊開新分頁。沒有任何權限時整個區塊不顯示；直連 5487 時也不顯示</td></tr>
+    <tr><td>頁面網址</td><td><code>/Prototype/&lt;檔名&gt;</code>，伺服器端同樣會檢查權限：沒權限、檔案不存在、直連 5487、路徑穿越（<code>../</code>）一律回 404</td></tr>
+    <tr><td>新增頁面</td><td>把 HTML 放進 <code>prototype/</code> 就會自動列入，再到使用者的權限裡加上檔名即可</td></tr>
+    <tr><td>Docker</td><td><code>docker-compose.yml</code> 新增唯讀掛載 <code>./prototype:/prototype:ro</code>（容器原本只掛 <code>app/</code>）</td></tr>
+  </table></div>
+  <p>開放權限範例（mongosh）：</p>
+  <pre>use my_web_etc
+db.UserInfo.updateOne({_id: 1}, {$set: {"permissions.prototype": ["TopBattle", "TypeMusic"]}})</pre>
+  <p>測試結果：預設無權限時選單沒有 Prototype 區塊，<code>/Prototype/TopBattle</code> 回 404。開放 TopBattle、TypeMusic（再加一個不存在的 NotExist）後，選單只列出這兩頁且都是開新分頁，兩頁都回 200，內容與原檔相同；WeaponBattle、NotExist、<code>../app/OpenWebFlaskApp.py</code> 都回 404。5487 直連時選單沒有這個區塊，頁面也回 404。測試帳號已刪除，計數器還原為 1。</p>
+
+  <h2>新增帳號相關功能的寫法</h2>
+  <pre># Python（路由內）
+ip = _require_account_ip()      # 無法辨識 IP → 直接 404
+
+{# 模板 #}
+{% if account_ip %} …帳號相關 UI… {% endif %}</pre>
+
+  <h2>注意事項</h2>
+  <ul>
+    <li><b>nginx 不會開機自動啟動</b>：重開機後要手動執行 <code>D:\_Tool\nginx-1.22.0\nginx.exe</code>，否則 5488 連不上（5487 不受影響）。</li>
+    <li>重新載入設定：<code>nginx.exe -s reload</code>；停止：<code>nginx.exe -s stop</code>（都在 nginx 目錄下執行）。</li>
+    <li>更換密鑰時，<code>nginx.conf</code> 與 <code>DBConnect.py</code> 兩邊要一起改。</li>
+    <li><code>DBConnect.py</code> 不在 git 裡，其他人的版本需要自行補上 <code>get_proxy_secret()</code>，否則 import 會失敗。</li>
+    <li>IP 當帳號的限制：DHCP 換 IP 後設定會「不見」；多人共用 NAT 或 VPN 時會共用同一組設定。用來存個人設定可以接受，但不能拿來做權限控管。</li>
+  </ul>
+</body>
+</html>

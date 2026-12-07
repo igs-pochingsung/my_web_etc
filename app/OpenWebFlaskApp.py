@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
 import os
+from werkzeug.serving import WSGIRequestHandler
 import webbrowser
 from OpenWeb import getIpOption, getIpFromOption, getReportIpOptions, getUrl
 import json
@@ -9,6 +10,7 @@ import traceback
 import time
 import uuid
 import threading
+import hmac
 
 from DBConnect import get_connect_log_config, get_mongo_client, list_envs, get_db_conn, get_proxy_secret, DB_CONN_INFO
 from FishTeeYanAnalyzeWeb import init_play_fish_analyze_routes
@@ -257,6 +259,32 @@ def _log_connect(event, extra=None):
 def inject_connect_prod():
     return {"connect_prod": _get_connect_prod()}
 
+
+def _is_trusted_proxy(secret_header) -> bool:
+    """X-Proxy-Secret 與 nginx 共用密鑰相符才信任（bytes 比對，避免非 ASCII 時 compare_digest 例外）。"""
+    secret = get_proxy_secret()
+    return bool(secret) and hmac.compare_digest((secret_header or "").encode("utf-8"), secret.encode("utf-8"))
+
+
+def get_client_ip():
+    """
+    經 nginx（5488，帶正確 X-Proxy-Secret）進來才回傳真實用戶端 IP，作為個人設定的帳號；
+    直連 5487 無法分辨來源，回傳 None（個人設定功能應關閉）。
+    """
+    if not _is_trusted_proxy(request.headers.get("X-Proxy-Secret")):
+        return None
+    return request.headers.get("X-Real-IP") or None
+
+
+class _RealIpLogHandler(WSGIRequestHandler):
+    """存取 log 結尾附上真實用戶端 IP（僅經 nginx 且密鑰相符時）。"""
+
+    def log(self, type, message, *args):
+        env = getattr(self, "environ", None) or {}
+        if _is_trusted_proxy(env.get("HTTP_X_PROXY_SECRET")):
+            message += " real_ip=%s"
+            args += (env.get("HTTP_X_REAL_IP", "-"),)
+        super().log(type, message, *args)
 
 @app.before_request
 def prod_warning_gate():
@@ -908,4 +936,4 @@ def set_ark():
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5487, debug=True)
+    app.run(host='0.0.0.0', port=5487, debug=True, request_handler=_RealIpLogHandler)
