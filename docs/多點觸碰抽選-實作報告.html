@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>多點觸碰抽選 — 實作報告</title>
+  <style>
+    :root { --bg:#f7f8fa; --card:#fff; --text:#1a1a1a; --muted:#555; --border:#e2e5ea; --code:#f0f2f5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#14171d; --card:#1d2129; --text:#e6e9ef; --muted:#9099ab; --border:#303643; --code:#262b35; }
+    }
+    body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text);
+           line-height:1.6; max-width:900px; margin:0 auto; padding:24px 16px 64px; }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    h2 { font-size:1.1rem; margin:28px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    h3 { font-size:1rem; margin:18px 0 8px; display:flex; align-items:center; gap:10px; }
+    p, li { color:var(--muted); }
+    .meta { font-size:.85rem; color:var(--muted); margin-bottom:20px; }
+    .scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; background:var(--card); font-size:.9rem; }
+    th, td { border:1px solid var(--border); padding:7px 9px; text-align:left; vertical-align:top; }
+    code { background:var(--code); padding:1px 5px; border-radius:4px; }
+    .sw { width:22px; height:22px; border-radius:50%; display:inline-block; flex:none; box-shadow:0 1px 3px rgba(0,0,0,.3); }
+  </style>
+</head>
+<body>
+  <h1>多點觸碰抽選 — 實作報告</h1>
+  <div class="meta">2026-10-20 · 檔案：<code>prototype/TouchPick.html</code>（獨立單頁，無任何相依）· 第二版：核心流程 ＋ 6 種外觀</div>
+
+  <h2>概要</h2>
+  <ul>
+    <li>使用情境：大家一起把手指放在同一個螢幕上，倒數結束後隨機留下一個人。</li>
+    <li>畫面上沒有任何文字。倒數進度、緊張感、結果，全部用圖形、顏色、明暗、晃動表達。</li>
+    <li>介面只有兩組控制：右側中央 <b>重置</b>（↺ 圖示）、左側中央 <b>外觀切換</b>（可收合）。收合時直排三顆色塊，由上到下為上一個／當前／下一個，點上下直接切換、點當前展開；展開時直排全部 6 顆，點其他切換、點當前收合；倒數一開始會自動收合。外觀選擇會記在 <code>localStorage</code>。</li>
+  </ul>
+
+  <h2>核心流程</h2>
+  <div class="scroll"><table>
+    <tr><th>狀態</th><th>觸發</th><th>行為</th></tr>
+    <tr><td>待機</td><td>螢幕上沒有手指</td><td>只畫背景。</td></tr>
+    <tr><td>倒數</td><td>手指數 ≥ 1</td><td>從最後一次「手指數量變化」起算 3 秒（<code>DURATION = 3000</code>）。期間任何手指按下或放開都重新計時；全部放開則停止。手指移動會跟著更新位置，但不重計。</td></tr>
+    <tr><td>鎖定</td><td>倒數滿 3 秒</td><td>以 <code>Math.random()</code> 等機率抽出一根手指，記下它當下的位置與顏色，其餘消失。之後新的觸碰一律忽略，手指放開也不影響。</td></tr>
+    <tr><td>重置</td><td>點左上 ↺</td><td>回到待機。若當時仍有手指壓著，要抬起再放才會重新被納入。</td></tr>
+  </table></div>
+  <ul>
+    <li>輸入採 Pointer Events（<code>pointerdown / move / up / cancel</code>），每根手指一個 <code>pointerId</code>，按下時 <code>setPointerCapture</code>，手指滑到上方控制列也不會遺失。</li>
+    <li>抽選時機由 <code>setTimeout</code> 獨立觸發，不綁在 <code>requestAnimationFrame</code> 上；分頁被隱藏、畫面停止更新時倒數仍準確。</li>
+    <li>每根手指自動配一個該外觀調色盤中「目前沒人用」的顏色，最多 8 色，超過才循環。</li>
+    <li>全頁 <code>touch-action:none</code>、<code>overscroll-behavior:none</code>、禁止長按選取與右鍵，避免手機瀏覽器把多指手勢吃掉。</li>
+  </ul>
+
+  <h2>六種外觀設計組合</h2>
+  <p>每種外觀都用同一套四個維度來表達流程：<b>觸點長相</b>、<b>倒數進度怎麼看</b>、<b>快到了的緊張感</b>、<b>中選後的結果</b>。</p>
+
+  <h3><span class="sw" style="background:radial-gradient(circle,#ff2d75 0 30%,#070a14 34%)"></span>1. 霓虹脈動（深色・電競感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>觸點</td><td>深藍黑底上每根手指一個發光霓虹環＋中心亮點，8 色高飽和（桃紅、青、黃、綠、橘、紫、薄荷、紅）。</td></tr>
+    <tr><td>進度</td><td>環上有一道粗弧從 12 點鐘順時針長出來，<b>轉滿一圈就抽</b>，像充能條。</td></tr>
+    <tr><td>緊張感</td><td>整個畫面有「心跳」：越接近尾聲閃爍越快（1.2 Hz → 約 10 Hz），環也跟著脹縮，超過 70% 外圈多一道閃爍細環。</td></tr>
+    <tr><td>結果</td><td>落選環在 0.5 秒內縮小熄滅；中選環彈跳放大，持續向外送出回聲環，整個背景從該點暈染成它的顏色。</td></tr>
+  </table></div>
+
+  <h3><span class="sw" style="background:radial-gradient(circle at 50% 40%,#ffd27a 0 28%,#120d0a 60%)"></span>2. 聚光舞台（深色・劇場感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>觸點</td><td>暗褐色舞台地板，每根手指是一盞柔邊聚光燈，用淡色濾光片區分人（琥珀、粉、水藍、嫩綠、淡紫…）。</td></tr>
+    <tr><td>進度</td><td>一道「追光」在人與人之間跳，從畫面頂端中央打下一個光錐指向目前被照到的人；<b>跳得越來越快</b>，像輪盤減速前的反向。</td></tr>
+    <tr><td>緊張感</td><td>場燈逐漸全暗，沒被追光照到的人越來越暗（亮度降到 30%），只剩追光在跳。</td></tr>
+    <tr><td>結果</td><td>其餘燈 0.4 秒內熄滅；中選者光圈放大、光錐鎖定，金色與白色紙花在光圈裡持續飄落。</td></tr>
+  </table></div>
+
+  <h3><span class="sw" style="background:radial-gradient(circle,#1b6a7a 0 22%,#e6f6f7 26% 40%,#b7dde4 44%)"></span>3. 水面漣漪（淺色・寧靜感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>觸點</td><td>淡青色水面，每根手指是一顆深色圓點（深青、酒紅、靛藍、棕、墨綠、深紫…），不斷向外推出漣漪。</td></tr>
+    <tr><td>進度</td><td>漣漪的頻率代表進度：待機時約 1 秒一圈，越接近抽選越急（降到約 0.2 秒），水面越來越躁。</td></tr>
+    <tr><td>緊張感</td><td>整片水「變深」：藍黑色覆蓋逐漸加重到 38%，觸點同時縮小像往下沉。</td></tr>
+    <tr><td>結果</td><td>水面在 1.2 秒內回復清澈，落選點沉沒消失；中選處綻放一朵三層蓮花（8+8+6 瓣，粉色漸層＋黃蕊），緩慢呼吸、微微轉動，外圍只剩很慢的平靜漣漪。</td></tr>
+  </table></div>
+
+  <h3><span class="sw" style="background:radial-gradient(ellipse 36% 46% at 50% 44%,#ff5a5f 0 60%,#fff2dc 64%)"></span>4. 氣球派對（淺色・歡樂感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>觸點</td><td>奶油色到粉色的背景，每根手指正下方就是一顆有高光的氣球（紅、黃、藍、綠、紫、粉、橘、薄荷），沒有拉線，氣球中心即觸碰點。</td></tr>
+    <tr><td>進度</td><td>氣球<b>越吹越大</b>（1 倍 → 1.5 倍），搖晃越來越劇烈，一看就知道快爆了。</td></tr>
+    <tr><td>緊張感</td><td>整個畫面跟著抖動，振幅隨進度平方增加（最大 16px），接近尾聲時整張畫面都在震。</td></tr>
+    <tr><td>結果</td><td>落選氣球「啪」地爆成 16 片同色碎片飛散落下（0.7 秒）；中選氣球留下、放大到 1.5 倍、輕輕上下漂浮，8 顆黃色星星繞著它轉並閃爍。</td></tr>
+  </table></div>
+
+  <h3><span class="sw" style="background:radial-gradient(circle,#fff 0 24%,rgba(255,255,255,.5) 34%,#b48cf7 60%,#f7a3d2)"></span>5. 夢幻光霧（變色・夢幻感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>背景</td><td>單色漸層底持續緩慢換色（色相每秒轉 9°，約 40 秒繞一圈），上面飄著 18 顆大而透明的光斑，全部用加色混合（<code>lighter</code>）疊出夢幻透明感。</td></tr>
+    <tr><td>觸點</td><td>每根手指是一團白色光霧：中心柔光＋16 縷霧絲繞著中心慢慢漂，不分顏色、全部純白。</td></tr>
+    <tr><td>進度</td><td>倒數一開始霧絲就不斷<b>被吸向中心</b>，越接近抽選吸得越快（一輪 1.9 秒 → 0.45 秒），光霧整體半徑也縮小（130 → 約 60px），核心越來越亮、越來越大。</td></tr>
+    <tr><td>緊張感</td><td>霧絲公轉也隨之加速，整團光像被壓縮的能量球。</td></tr>
+    <tr><td>結果</td><td>落選光霧 0.5 秒內散去；中選者把吸飽的光一口氣綻放成直徑約 480px 的大柔光，外圍留 14 顆緩慢公轉、呼吸的霧球，中心一點純白。</td></tr>
+  </table></div>
+
+  <h3><span class="sw" style="background:radial-gradient(circle at 50% 46%,#fff 0 26%,#1a4a2a 32%,#0f2a1a)"></span>6. 竹林鬼魂（深色・童話感）</h3>
+  <div class="scroll"><table>
+    <tr><th>維度</th><th>做法</th></tr>
+    <tr><td>背景</td><td>夜間竹林：兩層深淺竹竿（含竹節、竹葉）、地面薄霧、暗角，預先畫進離屏畫布只算一次；前景 18 隻螢火蟲慢慢飄、忽明忽暗。</td></tr>
+    <tr><td>觸點</td><td>每根手指是一隻可愛的小鬼魂（圓頭、波浪下擺、腮紅、黑豆眼），頭上一個彩色蝴蝶結區分每個人。</td></tr>
+    <tr><td>進度</td><td>畫面<b>外圈</b>開始有金色光線沿邊框環繞，數量從 1 道增加到 24 道、速度越來越快、拖尾越來越長。</td></tr>
+    <tr><td>緊張感</td><td>鬼魂越來越緊張：身體抖動、瞳孔左右飄、擔心的八字眉、嘴巴抖成波浪、冒冷汗，下擺也抖得更厲害。</td></tr>
+    <tr><td>結果</td><td>倒數結束後光線<b>一次一道、隨機順序</b>快速從邊框射入穿過一隻落選鬼魂（每 0.15 秒一隻），被穿過的鬼魂膨脹消散；全部穿完後 8 道光線從四面八方匯聚到最後一隻，牠吸收光線後變成金色、長出皇冠（鑲紅寶石）、眼睛彎成笑臉，身後 12 道金光慢慢旋轉。</td></tr>
+  </table></div>
+
+  <h2>外觀比較</h2>
+  <div class="scroll"><table>
+    <tr><th></th><th>霓虹脈動</th><th>聚光舞台</th><th>水面漣漪</th><th>氣球派對</th><th>夢幻光霧</th><th>竹林鬼魂</th></tr>
+    <tr><td>明暗</td><td>深</td><td>深</td><td>淺</td><td>淺</td><td>中（持續變色）</td><td>深</td></tr>
+    <tr><td>進度主要線索</td><td>弧線長度</td><td>追光跳動速度</td><td>漣漪頻率</td><td>氣球大小</td><td>光霧向內吸收速度</td><td>外圈光線數量</td></tr>
+    <tr><td>緊張感主要線索</td><td>閃爍頻率</td><td>變暗</td><td>水變深</td><td>畫面晃動</td><td>光霧壓縮變亮</td><td>鬼魂表情與抖動</td></tr>
+    <tr><td>結果主要線索</td><td>顏色染滿背景</td><td>唯一亮處＋紙花</td><td>開花</td><td>爆破＋星星</td><td>大綻放</td><td>光線逐隻淘汰＋金光皇冠</td></tr>
+    <tr><td>結果有過程動畫</td><td>短</td><td>短</td><td>短</td><td>短</td><td>短</td><td><b>長</b>（依人數，每人 0.15 秒）</td></tr>
+    <tr><td>氛圍</td><td>電競、夜店</td><td>頒獎、劇場</td><td>禪意、安靜</td><td>派對、兒童</td><td>夢幻、療癒</td><td>童話、可愛</td></tr>
+    <tr><td>適合場合</td><td>遊戲聚會</td><td>正式抽獎</td><td>辦公室、課堂</td><td>親子、團康</td><td>展場、氣氛</td><td>親子、團康</td></tr>
+  </table></div>
+
+  <h2>已驗證</h2>
+  <ul>
+    <li>以合成 Pointer Events 模擬 4 指：按下開始倒數、第 4 指加入後重新計時、3 秒後抽出一人並清除其餘、鎖定後新觸碰忽略、全部放開仍保留結果、重置後回到待機、單指按下再放開倒數會停止且不會抽選。</li>
+    <li>6 種外觀在倒數中與中選後皆正常繪製，無主控台錯誤。竹林鬼魂的逐隻穿越、匯聚、金光化三個階段都有截圖確認。</li>
+  </ul>
+
+  <h2>已知限制與後續可調</h2>
+  <ul>
+    <li>倒數秒數目前寫死 3 秒（<code>DURATION</code>），要調整直接改常數。</li>
+    <li>竹林鬼魂的結果動畫長度隨人數增加（每位落選者 0.15 秒），10 人約 2.4 秒才會看到最後的金光鬼魂。</li>
+    <li>單指也會倒數並「抽中」自己；若希望至少兩人才開始，在 <code>countChanged()</code> 把 <code>touches.size</code> 的門檻改為 ≥ 2 即可。</li>
+    <li>瀏覽器本身的網址列仍會佔畫面；在 iOS/Android 以「加入主畫面」開啟可全螢幕。</li>
+    <li>尚未接上 Flask 路由，目前與 <code>prototype/</code> 其他頁一樣直接開檔案使用。</li>
+  </ul>
+</body>
+</html>

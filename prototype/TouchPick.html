@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>觸碰抽選</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;overscroll-behavior:none;touch-action:none;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#bar{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:space-between;
+  padding:0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));touch-action:manipulation;pointer-events:none}
+#bar > *{pointer-events:auto}
+#bar button{appearance:none;border:0;padding:0;cursor:pointer;display:grid;place-items:center;border-radius:50%;
+  background:var(--ui-bg);color:var(--ui-fg);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:transform .15s,border-color .15s}
+#bar button:active{transform:scale(.9)}
+#reset{width:44px;height:44px}
+#reset svg{width:24px;height:24px}
+#themes{display:flex;flex-direction:column;gap:10px;align-items:center;padding:7px;border-radius:22px;background:var(--ui-bg);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.sw{width:30px;height:30px;background:var(--c)!important;border:2px solid transparent!important;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.sw.on{border-color:var(--ui-fg)!important;transform:scale(1.18)}
+.sw.on:active{transform:scale(1.05)}
+.sw.side{opacity:.5;transform:scale(.78)}
+.sw.side:active{transform:scale(.7)}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="bar">
+  <div id="themes"></div>
+  <button id="reset" aria-label="重置">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>
+    </svg>
+  </button>
+</div>
+<script>
+'use strict';
+const DURATION = 3000;      // 倒數毫秒
+const TAU = Math.PI * 2;
+
+/* ---------- 工具 ---------- */
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+const easeOut = t => 1 - (1 - t) * (1 - t);
+const easeOutBack = t => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+function circle(ctx, x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); }
+function star(ctx, x, y, r, rot) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = rot + i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? r * .45 : r;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+}
+
+/* ---------- 外觀 1：霓虹脈動 ---------- */
+const neon = {
+  name: '霓虹脈動',
+  swatch: 'radial-gradient(circle at 50% 50%,#ff2d75 0 30%,#070a14 34%)',
+  ui: { fg: '#fff', bg: 'rgba(255,255,255,.14)' },
+  colors: ['#ff2d75', '#00e5ff', '#ffe600', '#7cff00', '#ff7a00', '#b56bff', '#00ffa3', '#ff4d4d'],
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s;
+    ctx.fillStyle = '#070a14'; ctx.fillRect(0, 0, W, H);
+    // 心跳：倒數越接近尾聲，脈動越快，整體明暗跟著閃
+    const freq = 1.2 + p * p * 9;
+    const beat = .5 + .5 * Math.sin(now / 1000 * freq * TAU);
+    if (phase === 'count') {
+      ctx.fillStyle = `rgba(255,255,255,${(.02 + .08 * p) * beat})`; ctx.fillRect(0, 0, W, H);
+    }
+    const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.6)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+    if (phase !== 'locked') {
+      for (const t of s.touches) {
+        const c = this.colors[t.ci % this.colors.length];
+        const r = 56 + 8 * beat * p;
+        ctx.save();
+        ctx.shadowColor = c; ctx.shadowBlur = 28;
+        ctx.strokeStyle = hexA(c, .3); ctx.lineWidth = 4; circle(ctx, t.x, t.y, r); ctx.stroke();
+        // 進度弧：轉滿一圈就抽
+        ctx.strokeStyle = c; ctx.lineWidth = 9; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(t.x, t.y, r, -Math.PI / 2, -Math.PI / 2 + TAU * p); ctx.stroke();
+        ctx.fillStyle = c; circle(ctx, t.x, t.y, 14); ctx.fill();
+        if (p > .7) { ctx.strokeStyle = hexA(c, .25 + .5 * beat); ctx.lineWidth = 2; circle(ctx, t.x, t.y, r + 22 + 6 * beat); ctx.stroke(); }
+        ctx.restore();
+      }
+      return;
+    }
+    // 中選：其餘收縮熄滅，中選者放大並向外送出回聲環，背景染成其色
+    const w = s.winner, dt = (now - w.at) / 1000, c = this.colors[w.ci % this.colors.length];
+    const bg = ctx.createRadialGradient(w.x, w.y, 0, w.x, w.y, Math.max(W, H) * .8);
+    bg.addColorStop(0, hexA(c, .28)); bg.addColorStop(1, hexA(c, 0));
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    for (const l of s.losers) {
+      const k = 1 - clamp01(dt / .5); if (k <= 0) continue;
+      const lc = this.colors[l.ci % this.colors.length];
+      ctx.strokeStyle = hexA(lc, k * .6); ctx.lineWidth = 4; circle(ctx, l.x, l.y, 56 * k); ctx.stroke();
+    }
+    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 36;
+    for (let k = 0; k < 3; k++) {
+      const u = (dt * .45 + k / 3) % 1;
+      ctx.strokeStyle = hexA(c, (1 - u) * .55); ctx.lineWidth = 3 + 4 * (1 - u);
+      circle(ctx, w.x, w.y, 70 + u * 280); ctx.stroke();
+    }
+    const grow = easeOutBack(clamp01(dt / .7));
+    ctx.strokeStyle = c; ctx.lineWidth = 12; circle(ctx, w.x, w.y, 84 * grow + 4 * Math.sin(dt * 3)); ctx.stroke();
+    ctx.fillStyle = c; circle(ctx, w.x, w.y, 26 * grow); ctx.fill();
+    ctx.restore();
+  }
+};
+
+/* ---------- 外觀 2：聚光舞台 ---------- */
+const spotlight = {
+  name: '聚光舞台',
+  swatch: 'radial-gradient(circle at 50% 40%,#ffd27a 0 28%,#120d0a 60%)',
+  ui: { fg: '#ffe9c4', bg: 'rgba(255,220,160,.14)' },
+  colors: ['#ffd27a', '#ffb3c1', '#b3d9ff', '#c8ffb3', '#e2b3ff', '#ffe6a3', '#a3fff0', '#ffc4a3'],
+  cone(ctx, W, x, y, r, col, a) {
+    const g = ctx.createLinearGradient(W / 2, -40, x, y);
+    g.addColorStop(0, hexA(col, 0)); g.addColorStop(1, hexA(col, a));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(W / 2, -40); ctx.lineTo(x - r, y); ctx.lineTo(x + r, y); ctx.closePath(); ctx.fill();
+  },
+  light(ctx, x, y, r, col, a) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, hexA(col, a)); g.addColorStop(.55, hexA(col, a * .45)); g.addColorStop(1, hexA(col, 0));
+    ctx.fillStyle = g; circle(ctx, x, y, r); ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${a * .9})`; circle(ctx, x, y, 10); ctx.fill();
+  },
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s;
+    const floor = ctx.createLinearGradient(0, 0, 0, H);
+    floor.addColorStop(0, '#0b0806'); floor.addColorStop(1, '#241a12');
+    ctx.fillStyle = floor; ctx.fillRect(0, 0, W, H);
+    // 場燈：倒數時逐漸全暗
+    const house = phase === 'count' ? .12 * (1 - p) : phase === 'idle' ? .12 : 0;
+    if (house) { ctx.fillStyle = `rgba(255,220,170,${house})`; ctx.fillRect(0, 0, W, H); }
+
+    if (phase !== 'locked') {
+      const n = s.touches.length;
+      let hot = -1;
+      if (phase === 'count' && n) {
+        // 追光燈在人之間跳，越跳越快（輪盤感）
+        const e = (now - s.countStart) / 1000;
+        hot = Math.floor(e * (2.5 + 3.5 * e)) % n;
+      }
+      s.touches.forEach((t, i) => {
+        const c = this.colors[t.ci % this.colors.length];
+        const isHot = i === hot;
+        const a = isHot ? 1 : (1 - .7 * p);
+        const r = isHot ? 130 : 105;
+        if (isHot) this.cone(ctx, W, t.x, t.y, r * .6, c, .16);
+        this.light(ctx, t.x, t.y, r, c, a);
+      });
+      return;
+    }
+    const w = s.winner, dt = (now - w.at) / 1000, c = this.colors[w.ci % this.colors.length];
+    for (const l of s.losers) {
+      const k = 1 - clamp01(dt / .4); if (k <= 0) continue;
+      this.light(ctx, l.x, l.y, 105 * k, this.colors[l.ci % this.colors.length], k * .5);
+    }
+    const r = 150 + 10 * Math.sin(dt * 2);
+    this.cone(ctx, W, w.x, w.y, r * .6, c, .22);
+    this.light(ctx, w.x, w.y, r, c, 1);
+    // 金色紙花在光圈中飄落
+    for (let i = 0; i < 46; i++) {
+      const h1 = hash(i), h2 = hash(i + 50), h3 = hash(i + 100);
+      const fall = (dt * (.12 + .18 * h2) + h3) % 1;
+      const px = w.x + (h1 - .5) * 380 + Math.sin(dt * 2 + i) * 12;
+      const py = w.y - 200 + fall * 400;
+      const a = Math.sin(fall * Math.PI) * .9;
+      ctx.save(); ctx.translate(px, py); ctx.rotate(dt * (1 + h1 * 3) + i);
+      ctx.fillStyle = i % 3 ? hexA('#ffd700', a) : hexA('#ffffff', a);
+      ctx.fillRect(-4, -2.5, 8, 5); ctx.restore();
+    }
+  }
+};
+
+/* ---------- 外觀 3：水面漣漪 ---------- */
+const ripple = {
+  name: '水面漣漪',
+  swatch: 'radial-gradient(circle at 50% 50%,#1b6a7a 0 22%,#e6f6f7 26% 40%,#b7dde4 44%)',
+  ui: { fg: '#124653', bg: 'rgba(18,70,83,.12)' },
+  colors: ['#1b6a7a', '#7a1b5f', '#1b3f7a', '#7a4a1b', '#2d7a1b', '#5c1b7a', '#7a1b1b', '#1b7a6a'],
+  rings(ctx, x, y, born, now, interval, col, maxR, a0) {
+    for (let j = 0; j < 4; j++) {
+      const u = (((now - born) / interval) + j / 4) % 1;
+      ctx.strokeStyle = hexA(col, (1 - u) * a0); ctx.lineWidth = 3 - 2 * u;
+      circle(ctx, x, y, 22 + u * maxR); ctx.stroke();
+    }
+  },
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s;
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#e6f6f7'); g.addColorStop(1, '#b7dde4');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    if (phase !== 'locked') {
+      // 越接近抽選，水越深越暗、漣漪越急、觸點越往下沉（縮小）
+      if (p) { ctx.fillStyle = `rgba(8,45,65,${.38 * p})`; ctx.fillRect(0, 0, W, H); }
+      const interval = 1000 - 780 * p;
+      for (const t of s.touches) {
+        const c = this.colors[t.ci % this.colors.length];
+        this.rings(ctx, t.x, t.y, t.born, now, interval, c, 140 + 40 * p, .5);
+        ctx.fillStyle = c; circle(ctx, t.x, t.y, 18 * (1 - .4 * p)); ctx.fill();
+      }
+      return;
+    }
+    const w = s.winner, dt = (now - w.at) / 1000, c = this.colors[w.ci % this.colors.length];
+    // 水面回復平靜
+    const depth = .38 * (1 - clamp01(dt / 1.2));
+    if (depth) { ctx.fillStyle = `rgba(8,45,65,${depth})`; ctx.fillRect(0, 0, W, H); }
+    for (const l of s.losers) {
+      const k = 1 - clamp01(dt / .6); if (k <= 0) continue;
+      ctx.fillStyle = hexA(this.colors[l.ci % this.colors.length], k); circle(ctx, l.x, l.y, 12 * k); ctx.fill();
+    }
+    this.rings(ctx, w.x, w.y, w.at, now, 2600, c, 260, .35);
+    // 中選者綻放成一朵蓮花
+    const bloom = easeOutBack(clamp01(dt / .9));
+    ctx.save(); ctx.translate(w.x, w.y); ctx.scale(bloom, bloom); ctx.rotate(Math.sin(dt * .6) * .06);
+    ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 16;
+    const layer = (n, len, wid, off, col) => {
+      ctx.fillStyle = col;
+      for (let i = 0; i < n; i++) {
+        ctx.save(); ctx.rotate(off + i * TAU / n);
+        ctx.beginPath(); ctx.ellipse(0, -len / 2, wid, len / 2, 0, 0, TAU); ctx.fill(); ctx.restore();
+      }
+    };
+    layer(8, 120, 24, 0, '#ff9fc2');
+    layer(8, 90, 20, Math.PI / 8, '#ffbfd6');
+    layer(6, 58, 15, 0, '#ffe3ee');
+    ctx.shadowBlur = 0; ctx.fillStyle = '#ffe680'; circle(ctx, 0, 0, 14 + Math.sin(dt * 2) * 1.5); ctx.fill();
+    ctx.restore();
+  }
+};
+
+/* ---------- 外觀 4：氣球派對 ---------- */
+const balloon = {
+  name: '氣球派對',
+  swatch: 'radial-gradient(ellipse 36% 46% at 50% 44%,#ff5a5f 0 60%,#fff2dc 64%)',
+  ui: { fg: '#5a3a2a', bg: 'rgba(90,58,42,.12)' },
+  colors: ['#ff5a5f', '#ffb400', '#3ec1ff', '#7ed957', '#c77dff', '#ff8ad8', '#ff8a3d', '#38e4c3'],
+  balloon(ctx, x, y, col, sc, wob) {
+    // 氣球直接畫在觸碰點上，沒有拉線
+    ctx.save(); ctx.translate(x, y); ctx.rotate(wob * .5);
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(0, 50 * sc); ctx.lineTo(-7 * sc, 62 * sc); ctx.lineTo(7 * sc, 62 * sc); ctx.closePath(); ctx.fill(); // 結
+    ctx.beginPath(); ctx.ellipse(0, 0, 40 * sc, 52 * sc, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    ctx.beginPath(); ctx.ellipse(-15 * sc, -22 * sc, 10 * sc, 16 * sc, -.5, 0, TAU); ctx.fill(); // 高光
+    ctx.restore();
+  },
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s;
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, '#fff7e8'); g.addColorStop(1, '#ffe3ee');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    if (phase === 'count') {
+      // 整個畫面越抖越厲害，氣球越吹越大（快爆了）
+      const amp = 16 * p * p;
+      ctx.translate(Math.sin(now * .05) * amp, Math.cos(now * .067) * amp);
+    }
+    if (phase !== 'locked') {
+      s.touches.forEach((t, i) => {
+        const c = this.colors[t.ci % this.colors.length];
+        const sc = 1 + .5 * p;
+        const wob = Math.sin(now * .004 * (1 + p * 4) + i * 1.7) * .25 * (1 + p);
+        this.balloon(ctx, t.x, t.y, c, sc, wob);
+      });
+      ctx.restore(); return;
+    }
+    const w = s.winner, dt = (now - w.at) / 1000, c = this.colors[w.ci % this.colors.length];
+    // 落選氣球爆開成碎片
+    const k = clamp01(dt / .7);
+    if (k < 1) s.losers.forEach((l, li) => {
+      const lc = this.colors[l.ci % this.colors.length];
+      const cx = l.x, cy = l.y;
+      for (let i = 0; i < 16; i++) {
+        const a = i / 16 * TAU + hash(li * 31 + i) * .5, d = 30 + 170 * easeOut(k) * (.6 + .4 * hash(i + li));
+        ctx.save(); ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d + 60 * k * k); ctx.rotate(a + k * 6);
+        ctx.fillStyle = hexA(lc, 1 - k); ctx.fillRect(-7, -3, 14, 6); ctx.restore();
+      }
+    });
+    const sc = 1.5, bob = Math.sin(dt * 2) * 8;
+    this.balloon(ctx, w.x, w.y + bob, c, sc, Math.sin(dt * 1.5) * .12);
+    // 星星繞著中選氣球轉
+    for (let i = 0; i < 8; i++) {
+      const a = dt * .9 + i / 8 * TAU, rr = 125 * easeOutBack(clamp01(dt / .8));
+      const tw = .5 + .5 * Math.sin(dt * 5 + i * 2);
+      ctx.fillStyle = hexA('#ffb400', .5 + .5 * tw);
+      star(ctx, w.x + Math.cos(a) * rr, w.y + bob + Math.sin(a) * rr * .7, 8 + 5 * tw, dt * 2 + i); ctx.fill();
+    }
+    ctx.restore();
+  }
+};
+
+/* ---------- 外觀 5：夢幻光霧 ---------- */
+const mist = {
+  name: '夢幻光霧',
+  swatch: 'radial-gradient(circle,#fff 0 24%,rgba(255,255,255,.5) 34%,#b48cf7 60%,#f7a3d2)',
+  ui: { fg: '#fff', bg: 'rgba(255,255,255,.22)' },
+  colors: ['#ffffff'],
+  glow(ctx, x, y, r, a) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(.5, `rgba(255,255,255,${a * .35})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; circle(ctx, x, y, r); ctx.fill();
+  },
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s;
+    // 單色底持續緩慢換色
+    const hue = (now / 1000 * 9) % 360;
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${hue},62%,56%)`); g.addColorStop(1, `hsl(${hue + 45},66%,70%)`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    // 漂浮的透明光斑
+    for (let i = 0; i < 18; i++) {
+      const bx = ((hash(i) + now / (45000 + hash(i + 1) * 40000)) % 1) * W;
+      const by = ((hash(i + 2) + now / (55000 + hash(i + 3) * 40000)) % 1) * H;
+      this.glow(ctx, bx, by, 50 + 110 * hash(i + 4), .07 + .04 * Math.sin(now / 1000 + i));
+    }
+    if (phase !== 'locked') {
+      for (const t of s.touches) {
+        // 倒數時光霧半徑縮小、霧絲不斷向中心被吸入、核心越來越亮
+        const R = 130 * (1 - .55 * p);
+        this.glow(ctx, t.x, t.y, R, .22 + .3 * p);
+        for (let i = 0; i < 16; i++) {
+          const dir = hash(i + 5) > .5 ? 1 : -1;
+          const ang = hash(i) * TAU + now / 1000 * (.3 + 1.6 * p) * dir;
+          let u;
+          if (phase === 'count') { const cyc = (now - s.countStart) / (1900 - 1450 * p); u = (((hash(i + 7) - cyc) % 1) + 1) % 1; }
+          else u = .6 + .3 * Math.sin(now / 1000 * .8 + i * 1.3);
+          const rr = R * (.2 + .95 * u);
+          this.glow(ctx, t.x + Math.cos(ang) * rr, t.y + Math.sin(ang) * rr, (12 + 16 * hash(i + 9)) * (.6 + .4 * u), .14 + .3 * (1 - u));
+        }
+        this.glow(ctx, t.x, t.y, 10 + 18 * p, .95);
+      }
+      ctx.restore(); return;
+    }
+    const w = s.winner, dt = (now - w.at) / 1000;
+    for (const l of s.losers) {
+      const k = 1 - clamp01(dt / .5); if (k <= 0) continue;
+      this.glow(ctx, l.x, l.y, 60 * k, .5 * k);
+    }
+    // 中選：吸飽的光霧一口氣綻放成一大團柔光，外圍留一圈緩慢呼吸的霧絲
+    const bloom = easeOutBack(clamp01(dt / .9));
+    this.glow(ctx, w.x, w.y, 240 * bloom, .5);
+    for (let i = 0; i < 14; i++) {
+      const ang = i / 14 * TAU + dt * .35, rr = (105 + 14 * Math.sin(dt * 1.5 + i)) * bloom;
+      this.glow(ctx, w.x + Math.cos(ang) * rr, w.y + Math.sin(ang) * rr, 26, .3);
+    }
+    this.glow(ctx, w.x, w.y, 30 * bloom, 1);
+    ctx.restore();
+  }
+};
+
+/* ---------- 外觀 6：竹林鬼魂 ---------- */
+const forest = {
+  name: '竹林鬼魂',
+  swatch: 'radial-gradient(circle at 50% 46%,#fff 0 26%,#1a4a2a 32%,#0f2a1a)',
+  ui: { fg: '#eaf7dc', bg: 'rgba(255,255,255,.14)' },
+  colors: ['#ff6b8a', '#4fb3ff', '#ffc94d', '#7ed957', '#c77dff', '#ff9a3d', '#38e4c3', '#ff7ad9'],
+  GOLD: '#ffd24a',
+  // 沿畫面外圈（內縮 m）走一圈的點，s ∈ [0,1)
+  perim(s, W, H, m) {
+    s = ((s % 1) + 1) % 1;
+    const w = W - 2 * m, h = H - 2 * m; let d = s * 2 * (w + h);
+    if (d < w) return [m + d, m]; d -= w;
+    if (d < h) return [W - m, m + d]; d -= h;
+    if (d < w) return [W - m - d, H - m]; d -= w;
+    return [m, H - m - d];
+  },
+  beam(ctx, x0, y0, x1, y1, width, a) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, hexA(this.GOLD, 0)); g.addColorStop(1, hexA(this.GOLD, a));
+    ctx.save(); ctx.shadowColor = this.GOLD; ctx.shadowBlur = 14;
+    ctx.strokeStyle = g; ctx.lineWidth = width; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.restore();
+  },
+  background(ctx, W, H) {
+    const dpr = ctx.getTransform().a;
+    const key = W + 'x' + H + '@' + dpr;
+    if (this._key !== key) {
+      const c = document.createElement('canvas'); c.width = W * dpr; c.height = H * dpr;
+      const o = c.getContext('2d'); o.scale(dpr, dpr);
+      const g = o.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0b1f13'); g.addColorStop(1, '#1b4a2b');
+      o.fillStyle = g; o.fillRect(0, 0, W, H);
+      const stalk = (x, wdt, col, dark, leaf) => {
+        o.fillStyle = col; o.fillRect(x, 0, wdt, H);
+        o.fillStyle = dark;
+        for (let y = hash(x) * 90; y < H; y += 85 + hash(x + y) * 40) {
+          o.fillRect(x - 1, y, wdt + 2, 4);
+          if (leaf && hash(y + x * 3) > .55) {
+            o.save(); o.translate(x + wdt / 2, y); o.rotate(hash(y) > .5 ? -.9 : 2.3); o.fillStyle = leaf;
+            o.beginPath(); o.ellipse(26, 0, 26, 6, 0, 0, TAU); o.fill(); o.restore();
+          }
+        }
+      };
+      for (let x = -10 + hash(1) * 40; x < W; x += 48 + hash(x) * 30) stalk(x, 6 + hash(x + 1) * 4, '#143822', '#0d2818', null);
+      for (let x = 20 + hash(2) * 60; x < W; x += 120 + hash(x + 3) * 80) stalk(x, 13 + hash(x + 4) * 7, '#2b6a3c', '#1b4a2b', '#3f8a4d');
+      const fog = o.createLinearGradient(0, H * .6, 0, H);
+      fog.addColorStop(0, 'rgba(180,225,190,0)'); fog.addColorStop(1, 'rgba(180,225,190,.28)');
+      o.fillStyle = fog; o.fillRect(0, 0, W, H);
+      const vg = o.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .8);
+      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)');
+      o.fillStyle = vg; o.fillRect(0, 0, W, H);
+      this._bg = c; this._key = key;
+    }
+    ctx.drawImage(this._bg, 0, 0, W, H);
+  },
+  // 可愛鬼魂：o = { nerv 緊張度, happy, gold 金光化, alpha, scale, t }
+  ghost(ctx, x, y, r, accent, o) {
+    const nerv = o.nerv || 0, gold = o.gold || 0, happy = o.happy || 0, t = o.t;
+    const jx = Math.sin(t * 43) * 4 * nerv, jy = Math.cos(t * 37) * 3 * nerv;
+    ctx.save(); ctx.translate(x + jx, y + jy); ctx.scale(o.scale || 1, o.scale || 1); ctx.globalAlpha = o.alpha == null ? 1 : o.alpha;
+    if (gold) { ctx.shadowColor = this.GOLD; ctx.shadowBlur = 40 * gold; }
+    else { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 12; }
+    // 身體：圓頭＋波浪下擺
+    const by = r * 1.15;
+    ctx.beginPath(); ctx.arc(0, 0, r, Math.PI, 0); ctx.lineTo(r, by);
+    for (let k = 0; k < 4; k++) {
+      const x0 = r - k * r / 2, x1 = x0 - r / 2;
+      ctx.quadraticCurveTo((x0 + x1) / 2, by - r * .3 + Math.sin(t * 6 + k) * r * .05 * (1 + nerv), x1, by);
+    }
+    ctx.closePath();
+    ctx.fillStyle = gold ? `rgb(255,${Math.round(248 - 40 * gold)},${Math.round(248 - 160 * gold)})` : '#f8f8fb';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    // 蝴蝶結（顏色區分每個人）
+    ctx.fillStyle = accent;
+    ctx.save(); ctx.translate(r * .58, -r * .7); ctx.rotate(.5);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-r * .3, -r * .18); ctx.lineTo(-r * .3, r * .18); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * .3, -r * .18); ctx.lineTo(r * .3, r * .18); ctx.closePath(); ctx.fill();
+    circle(ctx, 0, 0, r * .08); ctx.fill(); ctx.restore();
+    // 腮紅
+    ctx.fillStyle = 'rgba(255,140,160,.45)';
+    ctx.beginPath(); ctx.ellipse(-r * .5, r * .22, r * .14, r * .08, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(r * .5, r * .22, r * .14, r * .08, 0, 0, TAU); ctx.fill();
+    // 眼睛：緊張時瞳孔左右飄；開心時變成彎彎的
+    ctx.fillStyle = '#23242b'; ctx.strokeStyle = '#23242b'; ctx.lineWidth = r * .09; ctx.lineCap = 'round';
+    for (const sx of [-1, 1]) {
+      const ex = sx * r * .36, ey = -r * .05;
+      if (happy > .5) { ctx.beginPath(); ctx.arc(ex, ey + r * .08, r * .14, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
+      else {
+        ctx.beginPath(); ctx.ellipse(ex + Math.sin(t * 9) * r * .06 * nerv, ey, r * .11, r * .16 * (1 - .25 * nerv), 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#fff'; circle(ctx, ex - r * .03, ey - r * .06, r * .035); ctx.fill(); ctx.fillStyle = '#23242b';
+        if (nerv > .05) { // 擔心的眉毛（內側高）
+          ctx.globalAlpha *= nerv; ctx.beginPath(); ctx.moveTo(ex - sx * r * .13, ey - r * .34); ctx.lineTo(ex + sx * r * .15, ey - r * .26); ctx.stroke(); ctx.globalAlpha /= nerv;
+        }
+      }
+    }
+    // 嘴巴：平時小波浪、緊張時抖得厲害、開心時微笑
+    ctx.beginPath();
+    if (happy > .5) ctx.arc(0, r * .28, r * .18, Math.PI * .15, Math.PI * .85);
+    else { const amp = r * (.02 + .07 * nerv); for (let i = 0; i <= 8; i++) { const mx = -r * .17 + i * r * .34 / 8; const my = r * .36 + Math.sin(i * Math.PI + t * 30 * nerv) * amp; i ? ctx.lineTo(mx, my) : ctx.moveTo(mx, my); } }
+    ctx.lineWidth = r * .07; ctx.stroke();
+    // 冷汗
+    if (nerv > .45) { const sw = ((t * .8) % 1); ctx.fillStyle = `rgba(150,210,255,${(nerv - .45) * 1.6})`; ctx.beginPath(); ctx.ellipse(-r * .78, -r * .35 + sw * r * .3, r * .07, r * .11, 0, 0, TAU); ctx.fill(); }
+    // 皇冠
+    if (gold > 0) {
+      const cs = easeOutBack(gold);
+      ctx.save(); ctx.translate(0, -r * 1.02); ctx.scale(cs, cs); ctx.shadowColor = this.GOLD; ctx.shadowBlur = 16;
+      ctx.fillStyle = '#ffcf3a'; ctx.strokeStyle = '#d99a00'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-r * .42, 0); ctx.lineTo(-r * .42, -r * .34); ctx.lineTo(-r * .21, -r * .14); ctx.lineTo(0, -r * .46);
+      ctx.lineTo(r * .21, -r * .14); ctx.lineTo(r * .42, -r * .34); ctx.lineTo(r * .42, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.fillStyle = '#ff4d6d'; circle(ctx, 0, -r * .1, r * .07); ctx.fill(); ctx.restore();
+    }
+    ctx.restore();
+  },
+  draw(ctx, s) {
+    const { W, H, now, p, phase } = s, R = 40, tt = now / 1000;
+    this.background(ctx, W, H);
+    // 螢火蟲
+    for (let i = 0; i < 18; i++) {
+      const fx = W * ((hash(i) + .03 * Math.sin(tt * .3 + i)) % 1), fy = H * (.25 + .65 * hash(i + 1)) + 18 * Math.sin(tt * .5 + i * 2);
+      ctx.fillStyle = `rgba(215,255,130,${.25 + .5 * (.5 + .5 * Math.sin(tt * 2 + i * 3))})`; circle(ctx, fx, fy, 2.2); ctx.fill();
+    }
+    if (phase !== 'locked') {
+      // 倒數：外圈環繞的金色光線越來越多、越來越快
+      if (phase === 'count') {
+        const n = Math.ceil(1 + 23 * p), L = .015 + .03 * p;
+        for (let i = 0; i < n; i++) {
+          const sp = hash(i) + now / (5200 - 4000 * p);
+          const [hx, hy] = this.perim(sp, W, H, 26), [tx, ty] = this.perim(sp - L, W, H, 26);
+          this.beam(ctx, tx, ty, hx, hy, 3 + 3 * p, .9);
+        }
+      }
+      s.touches.forEach((t, i) => this.ghost(ctx, t.x, t.y, R, this.colors[t.ci % this.colors.length], { nerv: p, t: tt + i }));
+      return;
+    }
+    // 中選流程：光線一次穿過一隻落選鬼魂（隨機順序），最後匯聚到中選者，變成帶皇冠的金光鬼魂
+    const w = s.winner, dt = (now - w.at) / 1000, STEP = .15;
+    const order = s.losers.map((l, i) => ({ l, k: hash(i * 13 + (w.at % 997)) })).sort((a, b) => a.k - b.k);
+    order.forEach(({ l }, idx) => {
+      const q = (dt - idx * STEP) / .2;
+      const [sx, sy] = this.perim(hash(idx * 5 + 1 + (w.at % 311)), W, H, 10);
+      const ex = 2 * l.x - sx, ey = 2 * l.y - sy;
+      if (q > 0 && q < 1.3) {
+        const h = Math.min(q, 1), tl = Math.max(0, q - .35);
+        this.beam(ctx, sx + (ex - sx) * tl, sy + (ey - sy) * tl, sx + (ex - sx) * h, sy + (ey - sy) * h, 7, 1);
+      }
+      const hit = q >= .5, fade = hit ? clamp01((q - .5) / .4) : 0;
+      if (fade < 1) this.ghost(ctx, l.x, l.y, R, this.colors[l.ci % this.colors.length], { nerv: 1, alpha: 1 - fade, scale: 1 + fade * .6, t: tt + idx });
+    });
+    const tw = order.length * STEP;
+    for (let i = 0; i < 8; i++) {
+      const q = (dt - tw) / .5; if (q <= 0 || q > 1.3) break;
+      const [sx, sy] = this.perim(hash(i * 3 + 2 + (w.at % 211)), W, H, 10);
+      const h = Math.min(q, 1), tl = Math.max(0, q - .3);
+      this.beam(ctx, sx + (w.x - sx) * tl, sy + (w.y - sy) * tl, sx + (w.x - sx) * h, sy + (w.y - sy) * h, 6, 1);
+    }
+    const gold = clamp01((dt - tw - .35) / .7);
+    if (gold > 0) {
+      const g = ctx.createRadialGradient(w.x, w.y, 0, w.x, w.y, 260);
+      g.addColorStop(0, hexA(this.GOLD, .35 * gold)); g.addColorStop(1, hexA(this.GOLD, 0));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      ctx.save(); ctx.translate(w.x, w.y); ctx.rotate(dt * .25);
+      for (let i = 0; i < 12; i++) {
+        ctx.rotate(TAU / 12);
+        const rg = ctx.createLinearGradient(0, 0, 0, -200);
+        rg.addColorStop(0, hexA(this.GOLD, .28 * gold)); rg.addColorStop(1, hexA(this.GOLD, 0));
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(18, -200); ctx.lineTo(-18, -200); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+    this.ghost(ctx, w.x, w.y + Math.sin(dt * 2) * 4 * gold, R, this.colors[w.ci % this.colors.length], { nerv: 1 - gold, happy: gold, gold, t: tt });
+  }
+};
+
+/* ---------- 狀態與輸入 ---------- */
+const THEMES = [neon, spotlight, ripple, balloon, mist, forest];
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let W, H;
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+const touches = new Map();   // pointerId -> {x,y,ci,born}
+let countStart = null;       // 倒數起點（performance.now）
+let timer = null;            // 倒數結束觸發抽選
+let winner = null;           // {x,y,ci,at}
+let losers = [];
+let colorSeq = 0;
+let theme = THEMES[0];
+
+function pickColor() {
+  const n = theme.colors.length, used = new Set([...touches.values()].map(t => t.ci));
+  for (let i = 0; i < n; i++) { const ci = (colorSeq + i) % n; if (!used.has(ci)) { colorSeq = ci + 1; return ci; } }
+  return colorSeq++ % n;
+}
+// 觸碰數量一變就重新計時；歸零則停止
+function countChanged() {
+  if (winner) return;
+  clearTimeout(timer); timer = null;
+  countStart = touches.size ? performance.now() : null;
+  if (countStart !== null) {
+    timer = setTimeout(() => pick(performance.now()), DURATION);
+    if (expanded) { expanded = false; renderThemes(); }   // 倒數開始就收合外觀選單
+  }
+}
+
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (winner) return;
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY, ci: pickColor(), born: performance.now() });
+  countChanged();
+});
+cv.addEventListener('pointermove', e => { const t = touches.get(e.pointerId); if (t) { t.x = e.clientX; t.y = e.clientY; } });
+const lift = e => { if (touches.delete(e.pointerId)) countChanged(); };
+cv.addEventListener('pointerup', lift);
+cv.addEventListener('pointercancel', lift);
+addEventListener('blur', () => { if (touches.size) { touches.clear(); countChanged(); } });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+function pick(now) {
+  timer = null;
+  const arr = [...touches.values()];
+  if (!arr.length) { countStart = null; return; }
+  const t = arr[Math.floor(Math.random() * arr.length)];
+  winner = { x: t.x, y: t.y, ci: t.ci, at: now };
+  losers = arr.filter(o => o !== t).map(o => ({ x: o.x, y: o.y, ci: o.ci }));
+  touches.clear(); countStart = null;
+}
+function reset() { clearTimeout(timer); timer = null; winner = null; losers = []; touches.clear(); countStart = null; }
+document.getElementById('reset').addEventListener('click', reset);
+
+function frame(now) {
+  let p = 0, phase = 'idle';
+  if (winner) phase = 'locked';
+  else if (countStart !== null) { p = clamp01((now - countStart) / DURATION); phase = 'count'; }
+  ctx.clearRect(0, 0, W, H);
+  theme.draw(ctx, { W, H, now, p, phase, countStart, touches: [...touches.values()], winner, losers });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- 外觀切換（左上，可收合） ----------
+   收合：直排三顆 = 上一個 / 當前 / 下一個；點上下直接切換，點當前展開。
+   展開：直排全部；點其他切換，點當前收合。倒數開始時自動收合。 */
+const bar = document.getElementById('bar'), themesEl = document.getElementById('themes');
+let expanded = false;
+function renderThemes() {
+  const n = THEMES.length, cur = THEMES.indexOf(theme);
+  const list = expanded ? THEMES.map((_, i) => i) : [(cur - 1 + n) % n, cur, (cur + 1) % n];
+  themesEl.replaceChildren(...list.map(i => {
+    const b = document.createElement('button');
+    b.className = 'sw' + (i === cur ? ' on' : expanded ? '' : ' side');
+    b.style.setProperty('--c', THEMES[i].swatch); b.setAttribute('aria-label', THEMES[i].name);
+    b.addEventListener('click', () => { if (i === cur) { expanded = !expanded; renderThemes(); } else applyTheme(i); });
+    return b;
+  }));
+}
+function applyTheme(i) {
+  theme = THEMES[i];
+  bar.style.setProperty('--ui-fg', theme.ui.fg);
+  bar.style.setProperty('--ui-bg', theme.ui.bg);
+  try { localStorage.setItem('touchpick.theme', i); } catch (_) {}
+  renderThemes();
+}
+let saved = 0; try { saved = +localStorage.getItem('touchpick.theme') || 0; } catch (_) {}
+applyTheme(saved < THEMES.length ? saved : 0);
+</script>
+</body>
+</html>
