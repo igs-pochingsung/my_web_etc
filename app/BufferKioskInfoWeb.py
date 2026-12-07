@@ -14,6 +14,9 @@ from DBConnect import bq_table_fqn, get_bq_config, get_db_conn, is_bq_configured
 
 TEMPLATE_NAME = "BufferKioskInfo.html"
 
+# 預設環境：網址沒帶 db_env、或帶了未設定的環境時使用
+DEFAULT_DB_ENV = "sssapi-test"
+
 # 顯示 UpdateTime 用（預設 UTC+8）
 DISPLAY_TZ_OFFSET_HOURS = int(os.getenv("BUFFER_INFO_TZ_OFFSET_HOURS", os.getenv("INPUT_TZ_OFFSET_HOURS", "8")))
 
@@ -768,8 +771,8 @@ def _handle_buffer_kiosk_info_data():
     - 只回 Value < 0
     - 依 Value 由小到大排序
     """
-    db_env = (request.args.get("db_env", "macross-test") or "macross-test").strip()
-    cfg = get_db_conn("BufferKioskInfoWeb", db_env, default_env="macross-test")
+    db_env = (request.args.get("db_env", DEFAULT_DB_ENV) or DEFAULT_DB_ENV).strip()
+    cfg = get_db_conn("BufferKioskInfoWeb", db_env, default_env=DEFAULT_DB_ENV)
     fishdb_uri = str(cfg.get("fishdb_mongo_uri", "")).strip()
     fishdb_db = str(cfg.get("fishdb_db_name", "Buffer")).strip()
     gamedb_uri = str(cfg.get("gamedb_mongo_uri", "")).strip()
@@ -860,8 +863,8 @@ def _handle_buffer_kiosk_info(
     brand_url_override=None,
     active_route_override=None,
 ):
-    db_env = (db_env_override or (request.args.get("db_env", "macross-test") or "macross-test")).strip()
-    cfg = get_db_conn("BufferKioskInfoWeb", db_env, default_env="macross-test")
+    db_env = (db_env_override or (request.args.get("db_env", DEFAULT_DB_ENV) or DEFAULT_DB_ENV)).strip()
+    cfg = get_db_conn("BufferKioskInfoWeb", db_env, default_env=DEFAULT_DB_ENV)
     fishdb_uri = str(cfg.get("fishdb_mongo_uri", "")).strip()
     fishdb_db = str(cfg.get("fishdb_db_name", "Buffer")).strip()
     gamedb_uri = str(cfg.get("gamedb_mongo_uri", "")).strip()

@@ -10,6 +10,9 @@ from DBConnect import get_db_conn, get_mongo_client, list_envs
 
 
 TEMPLATE_NAME = "EventFishSchedule.html"
+
+# 預設環境：網址沒帶 db_env、或帶了未設定的環境時使用
+DEFAULT_DB_ENV = "sssapi-test"
 DISPLAY_TZ_OFFSET_HOURS = int(os.getenv("EVENT_FISH_SCHEDULE_TZ_OFFSET_HOURS", os.getenv("INPUT_TZ_OFFSET_HOURS", "8")))
 
 _CLIENTS = {}
@@ -83,8 +86,8 @@ def _handle_event_fish_schedule(
     brand_url_override=None,
     active_route_override=None,
 ):
-    db_env = (db_env_override or (request.args.get("db_env", "macross-test") or "macross-test")).strip()
-    cfg = get_db_conn("EventFishScheduleWeb", db_env, default_env="macross-test")
+    db_env = (db_env_override or (request.args.get("db_env", DEFAULT_DB_ENV) or DEFAULT_DB_ENV)).strip()
+    cfg = get_db_conn("EventFishScheduleWeb", db_env, default_env=DEFAULT_DB_ENV)
     fishdb_uri = str(cfg.get("fishdb_mongo_uri", "")).strip()
     fishdb_stage_db = str(cfg.get("fishdb_stage_db_name", "Stage")).strip()
     fishdb_stage_script_db = str(cfg.get("fishdb_stage_script_db_name", "StageScript")).strip()

@@ -31,6 +31,9 @@ except Exception as e:  # pragma: no cover
 
 
 TEMPLATE_NAME = "FishPlayerInOutAnalyze.html"
+
+# 預設環境：網址沒帶 db_env、或帶了未設定的環境時使用
+DEFAULT_DB_ENV = "sssapi-test"
 INPUT_TZ_OFFSET_HOURS = int(os.getenv("INPUT_TZ_OFFSET_HOURS", "8"))
 CACHE_TTL_SEC = int(os.getenv("TRAFFIC_CACHE_TTL_SEC", "300"))
 # 同桌分析單次最多處理的 session 筆數，避免頁面卡住
@@ -879,7 +882,7 @@ def _resolve_preset(db_env: str) -> dict[str, str]:
     preset = DB_PRESETS.get(db_env)
     if preset and preset.get("logdb_mongo_url"):
         return preset
-    cfg = get_db_conn(_CONN_APP, db_env, default_env="macross-test") or {}
+    cfg = get_db_conn(_CONN_APP, db_env, default_env=DEFAULT_DB_ENV) or {}
     return {
         "logdb_mongo_url": str(cfg.get("logdb_mongo_url", "")).strip(),
         "logdb_db_name": str(cfg.get("logdb_db_name", "BackendLog")).strip(),
@@ -894,14 +897,15 @@ def _handle_player_traffic_monitor(
     active_route_override=None,
 ):
     # 正式頁用 override 強制環境；一般頁才吃 query db_env
-    db_env = (db_env_override or (request.args.get("db_env", "macross-test") or "macross-test")).strip()
+    db_env = (db_env_override or (request.args.get("db_env", DEFAULT_DB_ENV) or DEFAULT_DB_ENV)).strip()
     if db_env_override is None:
         if db_env not in DB_PRESETS and DB_PRESETS:
             # 一般頁不允許切到 prod（需走專用路由）
             if db_env in ("macross-prod", "sssapi-prod"):
-                db_env = "macross-test"
+                db_env = DEFAULT_DB_ENV
             elif db_env not in DB_PRESETS:
-                db_env = next(iter(e for e in DB_PRESETS if e not in ("macross-prod", "sssapi-prod")), "macross-test")
+                db_env = DEFAULT_DB_ENV if DEFAULT_DB_ENV in DB_PRESETS else next(
+                    iter(e for e in DB_PRESETS if e not in ("macross-prod", "sssapi-prod")), DEFAULT_DB_ENV)
     preset = _resolve_preset(db_env)
 
     win_start, win_end = _default_window_local()
