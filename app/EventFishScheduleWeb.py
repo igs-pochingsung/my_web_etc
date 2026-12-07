@@ -165,6 +165,11 @@ def _handle_event_fish_schedule(
             ex = d.get("ExcludeGameType") if isinstance(d.get("ExcludeGameType"), list) else []
             if not isinstance(st, datetime) or not isinstance(et, datetime):
                 continue
+            # Mongo 回傳的 datetime 為 naive UTC；補上 tzinfo 以便與查詢視窗(aware)相減/排序
+            if st.tzinfo is None:
+                st = st.replace(tzinfo=timezone.utc)
+            if et.tzinfo is None:
+                et = et.replace(tzinfo=timezone.utc)
             for g in ig:
                 gt = _safe_str(g)
                 if not gt:
