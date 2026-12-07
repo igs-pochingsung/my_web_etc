@@ -1,0 +1,1779 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>戰鬥陀螺對戰</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--text:#1d2330;--muted:#6b7385;--line:#dde1e8;
+  --accent:#3b6ef5;--a:#e5484d;--b:#3b6ef5;
+  --st-high:#eef1f6;--st-low:#b4bfd0;--rail:#8a93a3;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#14171d;--panel:#1d2129;--text:#e6e9ef;--muted:#9099ab;--line:#303643;
+    --accent:#6d93ff;--a:#ff6b70;--b:#6d93ff;
+    --st-high:#2c323e;--st-low:#12151b;--rail:#5d6575;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Microsoft JhengHei","PingFang TC",sans-serif}
+main{max-width:1012px;margin:0 auto;padding:24px 16px 48px}
+h1{margin:0 0 4px;font-size:22px}
+.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.wrap{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}
+.bar{height:9px;border-radius:5px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:100%}
+.bar.rev{display:flex;justify-content:flex-end}
+.row{margin:8px 0}
+.row > label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:4px}
+.row > label b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.row select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:14px}
+.row input[type=range]{width:100%;accent-color:var(--accent)}
+.desc{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.sep{border:0;border-top:1px solid var(--line);margin:12px 0}
+
+/* 對戰畫面 */
+.view{position:relative;width:100%;aspect-ratio:720/520;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.view #view3d{position:absolute;inset:0}
+.view #cvOverlay{pointer-events:none}
+.view[data-view="2d"] #view3d{display:none}
+.view[data-view="3d"] #cv{display:none}
+.view .hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);font-size:11px;color:var(--muted);pointer-events:none;white-space:nowrap}
+.corner button.toggle.on{background:var(--accent);border-color:var(--accent);color:#fff}
+/* 撞擊直幅特寫：漫畫分鏡般彈出，數秒後淡出 */
+.closeup{position:absolute;z-index:3;right:16px;top:50%;width:180px;aspect-ratio:9/16;opacity:0;pointer-events:none;
+  transform:translateY(-50%) rotate(3deg) scale(.6);filter:drop-shadow(0 6px 12px rgba(0,0,0,.35))}   /* 外框由畫布畫成漫畫強調框 */
+.closeup canvas{position:absolute;inset:0;width:100%;height:100%}
+.closeup b{position:absolute;left:0;right:0;bottom:24px;text-align:center;color:#fff;font-size:22px;font-weight:900;
+  -webkit-text-stroke:1.5px #111;paint-order:stroke fill;text-shadow:0 2px 4px rgba(0,0,0,.6);letter-spacing:.05em}
+.closeup.show{animation:closeup-pop 1.8s ease-out forwards}
+@keyframes closeup-pop{
+  0%{opacity:0;transform:translateY(-50%) rotate(3deg) scale(.6)}
+  12%{opacity:1;transform:translateY(-50%) rotate(3deg) scale(1.05)}
+  20%{transform:translateY(-50%) rotate(3deg) scale(1)}
+  80%{opacity:1}
+  100%{opacity:0;transform:translateY(-50%) rotate(3deg) scale(1)}
+}
+.view[data-view="2d"] .hint{display:none}
+/* 四角浮動控制列 */
+.corner{position:absolute;z-index:2;display:flex;gap:6px;align-items:center;padding:6px;border-radius:10px;
+  background:color-mix(in srgb,var(--panel) 82%,transparent);border:1px solid var(--line);backdrop-filter:blur(6px)}
+.corner.tl{top:10px;left:10px}.corner.tr{top:10px;right:10px}.corner.bl{bottom:10px;left:10px}.corner.br{bottom:10px;right:10px}
+.corner button,.timebox{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:6px 12px;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
+.corner button.play{background:var(--accent);border-color:var(--accent);color:#fff;width:40px;padding:6px 0;font-size:15px}
+.timebox{position:absolute;z-index:2;top:14px;left:50%;transform:translateX(-50%);cursor:default;font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,var(--panel) 82%,transparent);backdrop-filter:blur(6px)}
+.seg{display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:2px}
+.corner .seg button{border:0;background:transparent;padding:4px 8px;border-radius:5px}
+.corner .seg button.on{background:var(--accent);color:#fff}
+@media (max-width:640px){
+  .corner{padding:4px;gap:4px}
+  .corner.tr{top:52px}   /* 窄螢幕：右上那組移到第二列，避免與左上重疊 */
+  .corner button{padding:4px 8px;font-size:12px}
+  .corner .seg button{padding:3px 6px}
+  .timebox{top:auto;bottom:10px;font-size:12px;padding:4px 8px}
+  .view .hint{display:none}
+  .closeup{width:96px;right:8px}
+}
+
+/* 對戰資訊 */
+.vs-head{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;margin-bottom:10px}
+.who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.who.b{align-items:flex-end;text-align:right}
+.who .name{display:flex;align-items:center;gap:6px;font-weight:600}
+.who .combo{font-size:13px;color:var(--muted)}
+.vs{font-weight:800;font-size:18px;color:var(--muted)}
+.vs-row{display:grid;grid-template-columns:1fr 92px 1fr;gap:10px;align-items:center;margin:6px 0;font-size:13px}
+.vs-row .lbl{text-align:center;color:var(--muted);font-size:12px}
+.vs-row .side{display:grid;align-items:center;gap:8px;min-width:0}
+.vs-row .side.a{grid-template-columns:auto 1fr}
+.vs-row .side.b{grid-template-columns:1fr auto}
+.vs-row .side b{font-variant-numeric:tabular-nums;font-weight:600;min-width:64px}
+.vs-row .side.a b{text-align:left}
+.vs-row .side.b b{text-align:right}
+.vs-row.nobar .side{grid-template-columns:1fr}
+.vs-row.nobar .side .bar{display:none}
+.vs-row.stat .bar{height:6px}
+.vs-row.stat .bar i{background:var(--muted)}
+.vs-group{font-size:11px;color:var(--muted);text-align:center;margin:12px 0 4px;letter-spacing:.1em}
+.parts-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.parts{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.parts h3{margin:0 0 4px;font-size:14px;display:flex;align-items:center;gap:6px}
+@media (max-width:640px){.parts-row{grid-template-columns:1fr}.vs-row{grid-template-columns:1fr 64px 1fr;gap:6px}.vs-row .side b{min-width:0}}
+.foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:13px;color:var(--muted)}
+.foot input{width:90px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--text);font:inherit;font-size:13px}
+.foot button{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:5px 10px;border-radius:7px;cursor:pointer;font:inherit;font-size:13px}
+.foot details{flex-basis:100%;font-size:12px;line-height:1.7}
+.foot summary{cursor:pointer}
+.foot a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>戰鬥陀螺對戰</h1>
+  <p class="sub">以戰刃、固鎖、軸心三層零件組合陀螺，在中心凹陷的橢圓場地自動對戰。轉速耗盡（旋轉終結）或固鎖被撞開（爆裂終結）即分出勝負。</p>
+
+  <div class="wrap">
+    <div class="view" id="viewWrap" data-view="2d">
+      <canvas id="cv" width="720" height="520"></canvas>
+      <div id="view3d">
+        <canvas id="cv3d"></canvas>
+        <canvas id="cvOverlay" width="720" height="520"></canvas>
+        <div class="hint" id="hint3d">拖曳旋轉・滾輪縮放・右鍵平移・點兩下回預設視角</div>
+      </div>
+      <!-- 左上：播放／暫停、播放速度 -->
+      <div class="corner tl">
+        <button class="play" id="btnPlay" title="開始">▶</button>
+        <div class="seg" id="speedSeg">
+          <button data-s="0.5">×0.5</button><button data-s="0.75">×0.75</button><button data-s="1" class="on">×1</button><button data-s="2">×2</button><button data-s="4">×4</button>
+        </div>
+      </div>
+      <div class="timebox" id="time">0.00 秒</div>
+      <!-- 右上：重播、重置、視角 -->
+      <div class="corner tr">
+        <button id="btnReplay" title="以相同種子重新播放這一場">重播</button>
+        <button id="btnReset" title="回到開場狀態">⟲ 重置</button>
+        <button id="btnCloseup" class="toggle on" title="撞擊時顯示直幅特寫（僅 3D）">特寫</button>
+        <div class="seg" id="viewSeg"><button data-v="3d" class="on">3D</button><button data-v="povA">A 視角</button><button data-v="povB">B 視角</button><button data-v="2d">2D</button></div>
+      </div>
+      <!-- 左下：展開／收合對戰資訊 -->
+      <div class="corner bl"><button id="btnInfo" aria-expanded="true" aria-controls="info">對戰資訊 ▴</button></div>
+      <!-- 右下：對戰紀錄（尚未實作） -->
+      <div class="corner br"><button id="btnLog" title="對戰紀錄（尚未實作）">對戰紀錄</button></div>
+      <!-- 撞擊直幅特寫卡 -->
+      <div class="closeup" id="closeup"><canvas id="cvClose" width="270" height="480"></canvas><b id="closeupLbl">撞擊！</b></div>
+    </div>
+
+    <section class="panel" id="info">
+      <div class="vs-head">
+        <div class="who a"><div class="name"><span class="dot" id="dotA"></span>陀螺 A</div><div class="combo" id="comboA"></div></div>
+        <div class="vs">VS</div>
+        <div class="who b"><div class="name">陀螺 B<span class="dot" id="dotB"></span></div><div class="combo" id="comboB"></div></div>
+      </div>
+      <div id="vsRows"></div>
+      <div class="parts-row">
+        <div class="parts" id="partsA"></div>
+        <div class="parts" id="partsB"></div>
+      </div>
+      <div class="foot">
+        <span>種子</span>
+        <input id="seed" type="number" min="1" max="999999" title="相同種子 + 相同組合 = 相同結果">
+        <button id="btnDice" title="產生新的種子">換種子</button>
+        <button id="btnRandA" title="隨機置換陀螺 A 的戰刃、固鎖、軸心">換陀螺 A</button>
+        <button id="btnRandB" title="隨機置換陀螺 B 的戰刃、固鎖、軸心">換陀螺 B</button>
+        <details>
+          <summary>規則說明</summary>
+          旋轉終結 +1 分　·　爆裂終結 +2 分　·　軸心碰到外圍齒軌可能觸發「極限衝刺」<br>
+          高度（固鎖＋軸心）：較高者撞擊力加成，但較低的對手撞到它時，固鎖受到的爆裂傷害加成<br>
+          左旋 vs 右旋：接觸面同向移動，撞擊較柔和，轉速會互相拉近（轉速奪取，橡膠上蓋更明顯）<br>
+          姿勢：被撞、停在坡上、轉速過低會傾斜，傾斜越大越耗轉，到底即倒下<br>
+          零件資料取自 <a href="https://beybladehub.app/parts" target="_blank" rel="noopener">BeybladeHub 零件圖鑑</a>；模擬參數為依類型、重量、描述推導的設計值，非官方數值
+        </details>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+// ======================================================================
+// 零件資料：取自 BeybladeHub 零件圖鑑（https://beybladehub.app/parts）
+//   名稱、類型、代碼、重量、迴轉方向、凸點數、高度、軸心分類／齒數為圖鑑資料；
+//   刃數依圖鑑描述，未記載者為推估（只影響外觀）。
+//   模擬參數（撞擊力、減衝、風阻、摩擦…）由「類型 + 重量 + 描述特性」推導，並非官方數值。
+// ======================================================================
+
+// 重量等級（圖鑑以 6- / 6= / 6+ 表示）→ 克
+const gradeWeight = g => parseFloat(g) + (g.endsWith('-') ? -0.3 : g.endsWith('+') ? 0.3 : 0);
+
+// 模擬效果乘數（所有零件特性都換算成這組乘數，最後在 buildTop 相乘）
+//   smashOut 撞擊力、knockOut 擊退對手、lossOut 削對手轉速、burstOut 造成爆裂傷害
+//   knockIn / lossIn / burstIn 自己承受的擊退／轉速損失／爆裂傷害、drag 風阻、steal 反向迴轉轉速奪取
+const MOD_KEYS = ['smashOut', 'knockOut', 'lossOut', 'burstOut', 'tiltOut', 'knockIn', 'lossIn', 'burstIn', 'tiltIn', 'drag', 'steal'];
+
+// ---------- 上層：戰刃 ----------
+const BLADE_TYPE = {
+  攻擊: { smash: 1.0,  def: 0.2,  drag: 1.3,  r: 27, shape: 'claw' },
+  均衡: { smash: 0.7,  def: 0.45, drag: 0.9,  r: 26, shape: 'blade' },
+  持久: { smash: 0.2,  def: 0.4,  drag: 0.6,  r: 26, shape: 'ring' },
+  防守: { smash: 0.15, def: 0.65, drag: 0.8,  r: 25, shape: 'shield' },
+};
+// 圖鑑描述中的特性關鍵字
+const BLADE_TAGS = {
+  upper:     { label: 'Upper',     burstOut: 1.25, tiltOut: 1.2 },                     // 由低位往上撈，易掀翻固鎖
+  smash:     { label: 'Smash',     knockOut: 1.2, tiltOut: 1.3 },                     // 令對手姿勢崩倒、撞飛
+  rapid:     { label: '連打',      smashOut: 0.85, lossOut: 1.25 },
+  rubber:    { label: '橡膠',      smashOut: 1.15, steal: 1.3 },
+  outer:     { label: '外重心',    drag: 0.85, tiltIn: 0.9 },
+  aero:      { label: '低風阻',    drag: 0.85 },
+  inner:     { label: '內重心',    knockIn: 0.8, tiltIn: 0.8 },
+  small:     { label: '小徑',      knockIn: 0.9, r: -2 },
+  big:       { label: '大徑',      r: 1 },
+  damper:    { label: '吸震',      lossIn: 0.85, tiltIn: 0.9 },
+  deflect:   { label: '化解',      lossIn: 0.85, knockIn: 0.9, smashOut: 0.9 },
+  drain:     { label: '削持久',    lossOut: 1.35 },
+  antiUpper: { label: '防低位',    burstIn: 0.8 },
+  freeRing:  { label: 'Free Ring', lossIn: 0.7 },
+};
+const BLADE_DATA = [
+  // id, 名稱, 英文, 類型, 代碼, 重量 g, 迴轉, 刃數, 特性, 說明（摘要）
+  ['DrSw',  '蒼龍神劍',   'Dran Sword',      '攻擊', 'BX-01', 34.8,  'R', 3,  'upper',          '三枚 Upper 刃，擅於把對手往斜上方撞飛'],
+  ['DrSw2', '蒼龍神劍 2.0', 'Dran Sword 2.0', '攻擊', 'BX-00', 37.42, 'R', 3,  'upper',          '打擊點簍空處填實的加重調校版'],
+  ['ShEd',  '鮫鯊鋒鰭',   'Shark Edge',      '攻擊', 'BX-14', 34.5,  'R', 3,  'upper',          '急角度 Upper 刃，從低位置向上撞'],
+  ['DrDg',  '蒼龍利刃',   'Dran Dagger',     '攻擊', 'BX-20', 35.2,  'R', 6,  'rapid',          '六枚攻擊刃擅於連打'],
+  ['PhWn',  '鳳凰飛翼',   'Phoenix Wing',    '攻擊', 'BX-23', 38.5,  'R', 3,  '',               '厚重三枚刃強烈撞向對手'],
+  ['TyBt',  '暴龍霸擊',   'Tyranno Beat',    '攻擊', 'BX-31', 37,    'R', 8,  'rapid',          '鋸齒狀厚八枚刃，不規則打擊'],
+  ['CbDg',  '蒼穹龍騎士', 'Cobalt Dragoon',  '攻擊', 'BX-34', 37.8,  'L', 4,  'upper',          '左旋。尖端厚的四枚 Upper 刃，撞擊性能高'],
+  ['CbDr',  '蒼穹龍神',   'Cobalt Drake',    '攻擊', 'BX-46', 37.7,  'R', 4,  '',               '四枚大型龍型刃撞飛對手'],
+  ['DrSt',  '蒼龍突擊',   'Dran Strike',     '攻擊', 'BX-49', 41.27, 'R', 6,  'rapid',          '金屬連接中央，重量級六枚刃強烈連打'],
+  ['PhFt',  '鳳凰翔羽',   'Phoenix Feather', '攻擊', 'BX',    33,    'R', 3,  'upper',          '三枚輕量 Upper 刃，高速攻擊'],
+  ['CrCr',  '巨鱷碾碎',   'Croco Crunch',    '攻擊', 'BX',    33.8,  'R', 3,  'upper',          '擅於從低位置 Upper 攻擊'],
+  ['TyRr',  '暴龍咆哮',   'Tyranno Roar',    '攻擊', 'BX',    36.1,  'R', 3,  '',               '具重量的三枚刃強力撞走對手'],
+  ['DrBs',  '蒼龍爆刃',   'Dran Buster',     '攻擊', 'UX-01', 36.5,  'R', 1,  'big',            '突出的大型攻擊刃，一擊撞飛'],
+  ['SmSb',  '武士星劍',   'Samurai Saber',   '攻擊', 'UX-09', 36.4,  'R', 3,  '',               '小型金屬刃可開關，攻擊力隨擊中方式改變'],
+  ['ImDr',  '衝擊龍神',   'Impact Drake',    '攻擊', 'UX-11', 38.8,  'R', 4,  'rubber',         '厚四枚刃配備橡膠，摩擦與反發力撞飛對手'],
+  ['ShSc',  '鮫鯊狂鱗',   'Shark Scale',     '攻擊', 'UX-15', 37.2,  'R', 2,  'upper rapid',    '多打擊部位的大型兩枚刃，低位 Upper'],
+  ['MtDg',  '隕星龍騎士', 'Meteor Dragoon',  '攻擊', 'UX-17', 39.1,  'L', 3,  'rubber',         '左旋。搭載大型橡膠的三枚刃'],
+  ['OrCl',  '大蛇星叢',   'Orochi Cluster',  '攻擊', 'UX',    36,    'R', 6,  'rapid',          '兩處凸出的六枚刃，連打與強擊'],
+  ['ArPg',  '空力天馬',   'Aero Pegasus',    '攻擊', 'UX',    38.2,  'R', 3,  '',               '大型三枚刃產生高打擊力'],
+  ['LtLdU', '雷霆天龍（上撃型）', 'Lightning L-Drago Upper', '攻擊', 'BXG-07', 33.8, 'L', 3, 'upper', '左旋。金屬戰魂世代復刻，上撃型'],
+  ['LtLdR', '雷霆天龍（連打型）', 'Lightning L-Drago Rapid', '攻擊', 'BXG-07', 33.3, 'L', 3, 'rapid', '左旋。金屬戰魂世代復刻，連打型'],
+  ['DgSt',  '暴風龍騎士', 'Dragoon Storm',   '攻擊', 'BXG-22', 25.6, 'L', 3,  '',               '左旋。初代復刻，全系列最輕的上蓋之一'],
+  ['XnXc',  '神力聖劍',   'Xeno Xcalibur',   '攻擊', 'BXG-13', 30.8, 'R', 1,  'big',            '劍型大型單枚刃，高速一擊彈飛'],
+  ['V2',    '勝利戰神',   'Victory Valkyrie', '攻擊', 'BXG-00', 33.4, 'R', 2, '',               '爆裂世代主角機復刻'],
+  ['HlSc',  '惡魔紅鐮',   'Hells Scythe',    '均衡', 'BX-02', 32.7,  'R', 4,  'smash',          '四枚 Smash 刃擅於令對手姿勢崩倒'],
+  ['LnCl',  '雄獅獵爪',   'Leon Claw',       '均衡', 'BX-15', 31.5,  'R', 6,  '',               '同時持有攻擊刃與防禦刃'],
+  ['HlCh',  '惡魔鎖鏈',   'Hells Chain',     '均衡', 'BX-21', 33.2,  'R', 4,  'deflect',        '下段化解刃＋上段撞擊刃的二層構造'],
+  ['UnSt',  '獨角刺心',   'Unicorn Sting',   '均衡', 'BX-26', 33.2,  'R', 2,  '',               '左右刃形差異大，攻防兼具'],
+  ['WsTg',  '皓戰猛虎',   'Weiss Tiger',     '均衡', 'BX-33', 34.7,  'R', 3,  'upper smash',    '兼具 Upper、Damper、Smash 三種刃'],
+  ['WhWv',  '巨鯨怒濤',   'Whale Wave',      '均衡', 'BX-36', 38,    'R', 5,  'smash outer big', '大徑 Smash 五枚刃，離心力連打'],
+  ['CrGr',  '赫燃天鳳',   'Crimson Garuda',  '均衡', 'BX-38', 35.1,  'R', 4,  '',               '上面少損耗攻擊、下面擅於反擊'],
+  ['ShDr',  '護城龍神',   'Shelter Drake',   '均衡', 'BX-39', 32.6,  'R', 2,  'outer deflect',  '高剛性圓形兩枚刃，離心持久與卸力防禦'],
+  ['SmCl',  '武士魂斬',   'Samurai Calibur', '均衡', 'BX-45', 35.7,  'R', 2,  '',               '水平時防禦、傾斜時攻擊'],
+  ['GtTc',  '戰羊阻截',   'Goat Tackle',     '均衡', 'BX-46', 31.8,  'R', 8,  'antiUpper',      '向下八枚刃抵禦低位置攻擊'],
+  ['SmSt',  '武士鋼刃',   'Samurai Steel',   '均衡', 'BX',    31.5,  'R', 2,  '',               '兩種不同性能的刃'],
+  ['MmTs',  '猛獁獠牙',   'Mammoth Tusk',    '均衡', 'BX',    32.4,  'R', 4,  'smash',          'Smash 形狀四枚刃令對手傾側'],
+  ['HlHm',  '惡魔戰鎚',   'Hells Hammer',    '均衡', 'UX-02', 33.2,  'R', 3,  'smash',          '有厚度的 Smash 刃把對手砸向對戰盤'],
+  ['ScSp',  '天蠍長矛',   'Scorpio Spear',   '均衡', 'UX-14', 39.6,  'R', 6,  'deflect',        '圓形六枚刃，X Dash 時變形為攻擊刃'],
+  ['WzAr',  '魔導幻箭',   'Wizard Arrow',    '持久', 'BX-03', 32,    'R', 2,  'outer',          '兩枚大型圓形刃，外重心強離心力'],
+  ['VpTl',  '王蛇鞭尾',   'Viper Tail',      '持久', 'BX-16', 34.6,  'R', 6,  'drain',          '向下尖銳六枚刃，從上方削去對手持久'],
+  ['WyGl',  '飛龍旋翼',   'Wyvern Gale',     '持久', 'BX-24', 32,    'R', 4,  'aero',           '流線形四枚刃減低空氣阻力'],
+  ['PtSw',  '翼龍神翼',   'Ptera Swing',     '持久', 'BX',    34.4,  'R', 6,  'drain',          '向下鋸齒狀六枚刃消耗對手迴轉'],
+  ['ShGl',  '鮫鯊撕裂',   'Shark Gill',      '持久', 'BX',    30,    'R', 2,  'deflect',        '滑順圓形兩枚刃卸開攻擊'],
+  ['WzRd',  '魔導神杖',   'Wizard Rod',      '持久', 'UX-03', 35.4,  'R', 5,  'outer big',      '外重心大徑五枚刃，特化離心力'],
+  ['PhRd',  '鳳凰尾翼',   'Phoenix Rudder',  '持久', 'UX-07', 34.7,  'R', 6,  'drain',          '逆台形六枚刃由上壓制並削弱持久'],
+  ['SlWl',  '霜輝銀狼',   'Silver Wolf',     '持久', 'UX-08', 36.9,  'R', 6,  'freeRing',       '下部 Free Ring 可迴轉，卸走攻擊'],
+  ['GhCr',  '幽靈元魂',   'Ghost Circle',    '持久', 'UX-12', 26.6,  'R', 0,  'small deflect',  '小徑零枚刃，被攻擊時減少持久損失'],
+  ['ClMr',  '時鐘幻象',   'Clock Mirage',    '持久', 'UX-16', 37.7,  'R', 60, 'outer',          '圓盤形六十枚刃，驚人持久力'],
+  ['BsBr',  '野牛',       'Bison Burrow',    '持久', 'UX',    41,    'R', 4,  '',               '美版獨佔款'],
+  ['KnSh',  '騎士重盾',   'Knight Shield',   '防守', 'BX-04', 32.3,  'R', 6,  'damper',         '六枚防禦刃的阻尼構造吸收衝擊'],
+  ['KnLn',  '騎士長槍',   'Knight Lance',    '防守', 'BX-13', 32.9,  'R', 3,  '',               '高位置的刃擅於壓制對手攻擊'],
+  ['RhHr',  '戰犀號角',   'Rhino Horn',      '防守', 'BX-19', 32.8,  'R', 3,  'inner',          '金屬凝縮內側，受衝擊也難以崩倒'],
+  ['SpCw',  '幻神護甲',   'Sphinx Cowl',     '防守', 'BX-27', 32.6,  'R', 9,  'deflect',        '圓形配置九枚刃分散並撞回攻擊'],
+  ['BlSh',  '玄冥戰甲',   'Black Shell',     '防守', 'BX-35', 32.4,  'R', 8,  'antiUpper',      '外周向下傾斜八枚刃，抵禦低位攻擊'],
+  ['BrSc',  '悍熊猛爪',   'Bear Scratch',    '防守', 'BX-37', 30.2,  'R', 4,  'inner small',    '小徑內重心，姿勢難以崩倒'],
+  ['TrPr',  '三角強襲',   'Tricera Press',   '防守', 'BX-44', 36.4,  'R', 3,  'inner',          '大型 Launcher hook 的內重心構造'],
+  ['ShKn',  '忍者刺刀',   'Shinobi Knife',   '防守', 'BX',    31,    'R', 3,  'inner small',    '小徑高剛性內重心'],
+  ['TrSp',  '三角龍刺',   'Tricera Spiky',   '防守', 'BX',    29.8,  'R', 3,  '',               ''],
+  ['ShSh',  '忍者闇影',   'Shinobi Shadow',  '防守', 'UX-05', 28.1,  'R', 3,  'deflect',        '圓滑三枚刃把攻擊卸走'],
+  ['LnCr',  '雄獅巔峰',   'Leon Crest',      '防守', 'UX-06', 35,    'R', 7,  '',               '垂直高聳厚七枚刃，全方位防禦'],
+  ['KnMl',  '騎士圓甲',   'Knight Mail',     '防守', 'UX-10', 36.6,  'R', 12, 'damper',         '圓形十二枚刃內藏金屬球緩和衝擊'],
+  ['GlRc',  '魔像奇岩',   'Golem Rock',      '防守', 'UX-13', 34,    'R', 4,  'upper',          '連打側面＋傾側時的向上打擊面'],
+  ['MmCr',  '古屍詛咒',   'Mummy Curse',     '防守', 'UX-18', 37.5,  'R', 3,  '',               '初段彈出反擊刃、後段近圓形防守'],
+  ['WyHv',  '飛龍颶風',   'Wyvern Hover',    '防守', 'UX',    35.2,  'R', 4,  '',               '向下收窄的階梯構造，從上方壓制'],
+  ['RkLn',  '巨岩雄獅',   'Rock Leone',      '防守', 'BXG-20', 29.8, 'R', 6,  'deflect',        '梯形六枚刃化解攻擊並反擊'],
+];
+const BLADES = {};
+for (const [id, name, en, type, code, weight, spin, prot, tags, desc] of BLADE_DATA) {
+  const base = BLADE_TYPE[type], tagList = tags ? tags.split(' ') : [];
+  BLADES[id] = { id, name, en, type, code, weight, spin, prot, desc, tags: tagList, ...base,
+    r: base.r + tagList.reduce((s, t) => s + (BLADE_TAGS[t].r || 0), 0) };
+}
+
+// ---------- 中層：固鎖 N-HH（N 凸點數、HH 高度，單位 0.1 mm）----------
+const RATCHET_N = {
+  0: { resist: 1.15, lossIn: 0.9,     note: '零枚刃，圓滑外型讓攻擊滑開' },
+  1: { resist: 0.85, smashOut: 1.1,   note: '一枚刃，攻擊特化、集中爆發' },
+  2: { resist: 1.0,                   note: '兩枚刃：左旋易撞走對手、右旋易化解攻擊' },
+  3: { resist: 1.0,  smashOut: 1.05,  note: '三枚刃，高撞擊性能' },
+  4: { resist: 1.1,  knockIn: 0.95,   note: '四枚刃，容易化解攻擊' },
+  5: { resist: 1.15, drag: 0.93,      note: '厚五枚刃，離心力優秀' },
+  6: { resist: 1.05, smashOut: 1.08,  note: '兩種刃交互配置的六枚刃，提高撞擊' },
+  7: { resist: 1.2,  lossIn: 0.92,    note: '厚垂直七枚刃，防禦性能優秀' },
+  8: { resist: 1.15, drag: 0.93,      note: '大徑八枚刃，強化離心力' },
+  9: { resist: 1.4,                   note: '小凸點密集九枚刃，全能高抗爆' },
+  M: { resist: 1.0,  drag: 0.9,       note: '金屬零件令重量大幅增加' },
+};
+const RATCHET_DATA = [
+  // 規格, 類型, 重量等級, Simple（入門簡化型）
+  ['0-60', '防守', '7-'], ['0-70', '防守', '7='], ['0-80', '防守', '8-'],
+  ['1-50', '攻擊', '6-'], ['1-60', '攻擊', '6='], ['1-70', '攻擊', '6='], ['1-80', '攻擊', '7-'],
+  ['2-60', '均衡', '6+'], ['2-70', '均衡', '6+'], ['2-80', '均衡', '7='],
+  ['3-60', '攻擊', '6+'], ['3-70', '攻擊', '6+'], ['3-80', '攻擊', '7='], ['3-85', '攻擊', '5-', true],
+  ['4-50', '防守', '6='], ['4-55', '防守', '5-', true], ['4-60', '防守', '6+'], ['4-70', '防守', '6+'], ['4-80', '防守', '7='],
+  ['5-60', '防守', '7-'], ['5-70', '防守', '7-'], ['5-80', '防守', '7+'],
+  ['6-60', '攻擊', '6+'], ['6-70', '攻擊', '7-'], ['6-80', '攻擊', '7='],
+  ['7-55', '防守', '5+', true], ['7-60', '防守', '7='], ['7-70', '防守', '7+'], ['7-80', '防守', '8-'],
+  ['8-70', '均衡', '8-'], ['8-80', '均衡', '8-'],
+  ['9-60', '攻擊', '6+'], ['9-65', '攻擊', '4+', true], ['9-70', '攻擊', '6+'], ['9-80', '攻擊', '7='],
+  ['M-85', '持久', '11-', true],
+];
+const RATCHETS = {};
+for (const [name, type, grade, simple] of RATCHET_DATA) {
+  const [ns, hs] = name.split('-'), n = ns === 'M' ? 'M' : +ns, info = RATCHET_N[n];
+  const fx = {};
+  for (const k of MOD_KEYS) if (info[k]) fx[k] = info[k];
+  RATCHETS[name] = { name, type, n, h: +hs, simple: !!simple, weight: gradeWeight(grade), grade, fx,
+    resist: +(info.resist * (simple ? 0.85 : 1)).toFixed(2), note: info.note };
+}
+
+// ---------- 底層：軸心 ----------
+const BIT_BASE = {
+  '平坦軸/攻擊': { grip: 1.0,  cruise: 250, decay: 1.2,  stab: 0.2,  dash: 1.0,  color: '#e0892b' },
+  '平坦軸/均衡': { grip: 0.65, cruise: 140, decay: 0.88, stab: 0.45, dash: 0.6,  color: '#9b6dd6' },
+  '球形軸/持久': { grip: 0.25, cruise: 50,  decay: 0.55, stab: 0.55, dash: 0.3,  color: '#3fa66b' },
+  '球形軸/均衡': { grip: 0.45, cruise: 100, decay: 0.72, stab: 0.5,  dash: 0.45, color: '#2fa3a0' },
+  '尖鋭軸/防守': { grip: 0.15, cruise: 25,  decay: 0.65, stab: 0.85, dash: 0.15, color: '#5a8fd8' },
+  '尖鋭軸/均衡': { grip: 0.3,  cruise: 60,  decay: 0.72, stab: 0.75, dash: 0.3,  color: '#7d86c9' },
+};
+const BIT_TAGS = {
+  rubber:   { label: '橡膠',       grip: 1.3,  cruise: 1.1,  decay: 1.25 },
+  grippy:   { label: '高抓地',     grip: 1.2,  cruise: 1.08, decay: 1.15 },
+  thin:     { label: '細軸端',     grip: 0.9,  decay: 0.85 },
+  free:     { label: '自由轉動',   decay: 0.8 },
+  lowFric:  { label: '低摩擦',     decay: 0.85 },
+  metal:    { label: '金屬軸端',   decay: 0.9,  stab: 1.06 },
+  highFric: { label: '高摩擦',     decay: 1.15, stab: 1.12 },
+  disk:     { label: '圓盤配重',   decay: 0.9,  stab: 1.1, tilt: 0.85 },
+  wall:     { label: '筒狀壁',     stab: 1.1, tilt: 0.75 },
+  steady:   { label: '抑制傾斜',   tilt: 0.75 },
+  dashPlus: { label: '易勾 X Line', dash: 1.2, dashSpeed: 1.1 },
+  erratic:  { label: '不規則暴走' },
+  spinL:    { label: '左旋咬地' },
+  spinR:    { label: '右旋咬地' },
+};
+const BIT_DATA = [
+  // 代號, 英文, 類型, 分類, 重量等級, 齒數（0=未記載，以 12 計）, 高度（0.1 mm）, 特性, 說明（摘要）
+  ['F',  'Flat',         '攻擊', '平坦軸', '2+', 12, 123, '',         '平坦軸端令陀螺跑動，容易以 X Dash 決勝'],
+  ['A',  'Accel',        '攻擊', '平坦軸', '3-', 16, 122, '',         '平坦軸端加大型 Gear，提高 X Dash 性能'],
+  ['C',  'Cyclone',      '攻擊', '平坦軸', '2=', 12, 123, 'spinL',    '渦形軸端：左旋緊咬高速攻擊、右旋低摩擦高持久'],
+  ['V',  'Vortex',       '攻擊', '平坦軸', '2+', 12, 123, 'spinR',    '渦形粗大軸端：右旋時緊咬對戰盤高速攻擊'],
+  ['LC', 'Low Cyclone',  '攻擊', '平坦軸', '2=', 12, 113, 'spinL',    '比 C 低 1 mm，左旋時低重心高速攻擊（重量未公布，以 2.0 g 估算）', true],
+  ['I',  'Ignition',     '攻擊', '平坦軸', '2+', 16, 100, 'grippy',   '多突起大型圓筒軸端強力抓地，高速機動'],
+  ['J',  'Jolt',         '攻擊', '平坦軸', '3-', 16, 122, 'thin',     '細平坦軸端壓抑持久損失，大型 Gear 高速 X Dash'],
+  ['L',  'Level',        '攻擊', '平坦軸', '3-', 16, 125, '',         '三段高度軸端，三種攻擊速度'],
+  ['LF', 'Low Flat',     '攻擊', '平坦軸', '2+', 0,  113, '',         '提高 X Dash 加速力的低重心平軸'],
+  ['LR', 'Low Rush',     '攻擊', '平坦軸', '2=', 10, 113, '',         '低重心，擅長 Upper 攻擊'],
+  ['Q',  'Quake',        '攻擊', '平坦軸', '2+', 12, 123, 'erratic',  '斜切軸端四處跳躍暴走，產生不規則動態'],
+  ['R',  'Rush',         '攻擊', '平坦軸', '2=', 10, 123, '',         '十齒 Gear 壓抑衝刺速度、增加衝刺次數'],
+  ['RA', 'Rubber Accel', '攻擊', '平坦軸', '3=', 16, 123, 'rubber',   '橡膠 Accel，接地摩擦高、高速跑動'],
+  ['GF', 'Glide Flat',   '攻擊', '平坦軸', '2+', 0,  123, 'dashPlus', '更容易勾住 X Line，更高速的 X Dash'],
+  ['GR', 'Glide Rush',   '攻擊', '平坦軸', '2=', 0,  123, 'dashPlus', '提升勾住 X Line 的容易度'],
+  ['UF', 'Under Flat',   '攻擊', '平坦軸', '2=', 0,  102, '',         '高度降低的 F，能在更低位置攻擊'],
+  ['T',  'Taper',        '均衡', '平坦軸', '2+', 12, 123, '',         '收細軸端，前段攻擊、後段持久'],
+  ['HT', 'High Taper',   '均衡', '平坦軸', '2+', 0,  133, '',         '兼備 Smash 力與持久力'],
+  ['K',  'Kick',         '均衡', '平坦軸', '2+', 12, 125, '',         '有角軸端側面踢蹴，連續攻擊或反擊'],
+  ['TK', 'Taper Kick',   '均衡', '平坦軸', '2+', 0,  112, 'thin',     '可切換高度的 K，軸端較細'],
+  ['E',  'Elevate',      '均衡', '平坦軸', '3+', 12, 118, 'steady',       '大型 Guide 保持姿勢，X Dash 時浮起 Smash'],
+  ['B',  'Ball',         '持久', '球形軸', '2=', 12, 124, '',         '球狀軸端適度移動閃避，高持久'],
+  ['O',  'Orb',          '持久', '球形軸', '2=', 12, 123, 'lowFric',  '小型半球軸端減低摩擦'],
+  ['LO', 'Low Orb',      '持久', '球形軸', '2=', 12, 112, 'lowFric',  '低重心化提升持久'],
+  ['FB', 'Free Ball',    '持久', '球形軸', '2=', 12, 123, 'free',     '可自由迴轉的 B，減少迴轉力損失'],
+  ['G',  'Glide',        '持久', '球形軸', '3-', 16, 124, 'lowFric steady','低摩擦素材半球軸端，高持久'],
+  ['GB', 'Glide Ball',   '持久', '球形軸', '2=', 0,  123, '',         '大型球狀軸也能反擊'],
+  ['DB', 'Disk Ball',    '持久', '球形軸', '3+', 12, 146, 'disk',     '圓盤配重的 B，離心力與堅韌迴轉'],
+  ['WB', 'Wall Ball',    '持久', '球形軸', '2+', 16, 130, 'wall',     '筒狀壁包圍的 B，減低傾斜'],
+  ['Y',  'Yielding',     '持久', '球形軸', '4+', 20, 150, 'disk',     '大型球狀軸端＋四向重量器控制姿勢'],
+  ['P',  'Point',        '均衡', '球形軸', '2+', 12, 124, '',         '中心突起平軸端，由活躍轉為平靜'],
+  ['U',  'Unite',        '均衡', '球形軸', '2+', 12, 123, '',         '迴避、衝刺、反擊三種軌道'],
+  ['GP', 'Glide Point',  '均衡', '球形軸', '2+', 0,  124, '',         '巨大的動態變化'],
+  ['TP', 'Taper Point',  '均衡', '球形軸', '2+', 12, 115, '',         '可切換高度的 P'],
+  ['Z',  'Zap',          '均衡', '球形軸', '3-', 16, 115, '',         '大型 Gear，平軸攻擊與中央突起防守兼具'],
+  ['N',  'Needle',       '防守', '尖鋭軸', '2=', 12, 123, '',         '尖銳軸端令陀螺傾斜，提高反擊'],
+  ['S',  'Spike',        '防守', '尖鋭軸', '2=', 12, 123, '',         '細小尖銳軸端穩守中央'],
+  ['D',  'Dot',          '防守', '尖鋭軸', '2=', 12, 123, 'highFric', '軸端多突起提高摩擦，難以被推走'],
+  ['BS', 'Bound Spike',  '防守', '尖鋭軸', '2=', 12, 123, '',         '可上下陷入的 S，吸收著地衝擊'],
+  ['GN', 'Gear Needle',  '防守', '尖鋭軸', '2=', 0,  120, 'free',     '尖端可獨立旋轉，穩守中央'],
+  ['HN', 'High Needle',  '防守', '尖鋭軸', '2+', 0,  133, '',         '提高傾斜時的反擊力'],
+  ['MN', 'Metal Needle', '防守', '尖鋭軸', '3-', 12, 124, 'metal',    '金屬軸端，重量與低摩擦提高安定'],
+  ['UN', 'Under Needle', '防守', '尖鋭軸', '2=', 12, 102, '',         '高度降低的 N，低位置反擊'],
+  ['W',  'Wedge',        '防守', '尖鋭軸', '2=', 10, 127, 'steady',       '鈍角尖軸難以傾斜，十齒減輕衝刺損耗'],
+  ['WW', 'Wall Wedge',   '防守', '尖鋭軸', '2+', 16, 132, 'wall',     '筒狀壁包圍的 W，進一步減低傾斜'],
+  ['H',  'Hexa',         '均衡', '尖鋭軸', '3-', 16, 122, 'steady',       '六面側邊抑制傾斜，持續安定'],
+  ['M',  'Merge',        '均衡', '尖鋭軸', '3+', 18, 154, 'rubber',   '橡膠圍繞鈍角尖軸，抓力與持久兼備'],
+];
+const BITS = {};
+for (const [code, en, type, cat, grade, gear, h, tags, desc, est] of BIT_DATA) {
+  BITS[code] = { code, en, type, cat, grade, weight: gradeWeight(grade), gear: gear || 12, gearKnown: !!gear,
+    h, tags: tags ? tags.split(' ') : [], desc, est: !!est, base: BIT_BASE[`${cat}/${type}`] };
+}
+
+// 依迴轉方向算出軸心的實際性能
+function resolveBit(def, dir) {
+  const b = { ...def, ...def.base, dashSpeed: 1, tilt: 1, erratic: false };   // tilt：傾斜增加倍率
+  for (const t of def.tags) {
+    const fx = BIT_TAGS[t];
+    for (const k of ['grip', 'cruise', 'decay', 'stab', 'dash', 'dashSpeed', 'tilt']) if (fx[k]) b[k] *= fx[k];
+    if (t === 'erratic') b.erratic = true;
+    // 渦形軸端：與設計方向相反時摩擦變小 → 慢而持久
+    if ((t === 'spinL' && dir > 0) || (t === 'spinR' && dir < 0)) {
+      b.grip *= 0.5; b.cruise *= 0.65; b.decay *= 0.7; b.dash *= 0.6;
+    }
+  }
+  // 齒數：齒越多衝刺越快；十齒壓低速度、增加次數
+  b.dashSpeed *= Math.sqrt(b.gear / 12);
+  if (b.gear <= 10) b.dash *= 1.25;
+  b.stab = Math.min(0.95, b.stab); b.dash = Math.min(1, b.dash);
+  b.cruise = Math.round(b.cruise);
+  return b;
+}
+
+// ======================================================================
+// 場地：地形高度函式 + 場中牆壁（之後可替換成自訂地形）
+// 座標以場地中心為原點，單位 px；高度單位 mm
+// ======================================================================
+const W = 720, H = 520, CX = W / 2, CY = H / 2;
+const STADIUM = {
+  a: 340, b: 245,            // 橢圓半軸（外圍即齒軌牆）
+  depth: 40,                 // 中心凹陷深度
+  height(x, y) {             // 預設：往中心凹陷的碗狀
+    const u = x / this.a, v = y / this.b;
+    return this.depth * (u * u + v * v);
+  },
+  walls: [                   // 場中牆壁（線段），預設沒有
+    // 例：{ x1: -80, y1: 0, x2: 80, y2: 0 },
+  ],
+};
+
+// ======================================================================
+// 物理常數
+// ======================================================================
+const DT = 1 / 240;          // 固定物理步長
+const MAX_RPM = 9000;        // 發射力 100% 的轉速
+const STOP_RPM = 500;        // 低於此轉速即倒下（旋轉終結）
+const DECAY_K = 100;         // 轉速衰減係數
+const GRAVITY = 420;         // 坡度 → 加速度
+const DRIVE_K = 2.5;         // 軸心維持巡航速度的力道
+const CURVE = 0.1;           // 右旋造成的軌跡偏轉（rad/s × grip）
+const STEER = 8;             // 爬坡時轉向下坡的力道（× grip × 坡度）
+const DAMPING = 0.1;         // 全域阻尼
+const E_TOP = 0.5;           // 陀螺互撞恢復係數
+const E_WALL = 0.55;         // 撞牆恢復係數
+const SMASH_K = 12000;       // 戰刃撞擊衝量
+const SPIN_LOSS_K = 0.03;    // 衝量 → 轉速損失
+const RECOIL_K = 0.2;        // 攻擊者自身的基本反作用（另加對手防禦力造成的反作用）
+const BURST_K = 26;          // 撞擊 → 固鎖鎖定度損失
+const CONTACT_CD = 0.12;     // 撞擊判定最短間隔
+const DASH_SPEED = 520;      // 極限衝刺速度
+const DASH_CD = 0.8;
+const RAIL_ZONE = 30;        // 距外牆多近算是碰到齒軌（px）
+const RAIL_BAND = 27 + RAIL_ZONE;   // 顯示用齒軌帶寬（約上蓋半徑 + RAIL_ZONE）：軸心中心碰到帶內緣的齒即可能衝刺
+const DASH_FX_TIME = 0.6;    // 極限衝刺時齒軌發光的時間（秒）
+const RAIL_TEETH = 220;      // 齒軌齒數（顯示用）
+const DASH_FX_SPAN = 0.22;   // 發光範圍（齒軌上的參數角 ±rad）
+// 場地座標 → 齒軌上的參數角（2D／3D 發光共用）
+const railAngle = (x, y) => Math.atan2(y / (STADIUM.b - RAIL_BAND), x / (STADIUM.a - RAIL_BAND));
+const STEAL_K = 0.06;        // 反向迴轉接觸時，轉速差被拉近的比例（轉速奪取）
+const OPPOSITE_SOFT = 0.75;  // 反向迴轉接觸面同向移動，撞擊較柔和
+const ERRATIC_RATE = 1.5;    // 不規則軸心每秒隨機轉向的次數期望值
+const WEIGHT_K = 0.5;        // 重量影響程度（1 = 完全依實際重量；越小重量差影響越小）
+const SPEED_BASE = 4;        // 播放倍速 ×1 實際代表的模擬倍速
+const LAUNCH_VAR = 0.08;     // 發射力隨機誤差（±）
+const LAUNCH_TILT = 0.2;     // 開場隨機傾斜上限
+// 傾斜（姿勢）系統：0 = 直立，1 = 倒下
+const TILT_HIT = 0.15;       // 被撞擊時增加的傾斜（× 撞擊力 / SMASH_K）
+const SLOPE_TILT = 2;        // 低速停在坡面上時的傾斜增加速率（× 坡度）；離中心越遠越容易傾斜 → 佔住中心的一方較穩
+const LOWSPIN_TILT = 0.5;    // 轉速比低於 0.3 後的傾斜增加速率
+const TILT_RECOVER = 0.2;    // 陀螺效應自我回正速率（× 轉速比 × 傾斜）
+const TILT_DECAY = 1.0;      // 傾斜造成的額外轉速衰減（× 傾斜）
+const TILT_DRIFT = 120;      // 傾斜時沿傾倒方向滑行的加速度（px/s² × 傾斜）
+// 決勝演出（純視覺，時間以真實秒計）
+const SLOWMO_RATE = 0.2;     // 慢動作倍率
+const SLOWMO_TIME = 1.2;     // 慢動作持續
+const RAMP_TIME = 0.6;       // 由慢動作回到正常速度
+const SETTLE_TIME = 3.5;     // 演出總長，之後完全靜止並顯示勝利橫幅
+const VMAX = 900;
+
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+const css = getComputedStyle(document.documentElement);
+const cssVar = n => css.getPropertyValue(n).trim();
+
+const players = [
+  { id: 'A', name: '陀螺 A', color: cssVar('--a'), launch: 95, parts: { blade: 'CbDg', ratchet: '2-60', bit: 'C' } },
+  { id: 'B', name: '陀螺 B', color: cssVar('--b'), launch: 95, parts: { blade: 'WzRd', ratchet: '1-60', bit: 'FB' } },
+];
+
+function buildTop(parts) {
+  const blade = BLADES[parts.blade], ratchet = RATCHETS[parts.ratchet];
+  const dir = blade.spin === 'L' ? -1 : 1;   // 1 右旋（順時針）、-1 左旋
+  const bit = resolveBit(BITS[parts.bit], dir);
+  const mods = Object.fromEntries(MOD_KEYS.map(k => [k, 1]));
+  const apply = fx => { for (const k of MOD_KEYS) if (fx[k]) mods[k] *= fx[k]; };
+  blade.tags.forEach(t => apply(BLADE_TAGS[t]));
+  apply(ratchet.fx);
+  if (ratchet.n === 2) apply(dir < 0 ? { smashOut: 1.12 } : { lossIn: 0.9 });   // 2 系固鎖依迴轉方向改變特性
+  return { blade, ratchet, bit, dir, mods, R: blade.r,
+    mass: +(blade.weight + ratchet.weight + bit.weight).toFixed(1),
+    // 物理用的等效重量：把與基準 42 g 的差距乘上 WEIGHT_K，降低重量差對擊退與持久的影響
+    inertia: 42 + (blade.weight + ratchet.weight + bit.weight - 42) * WEIGHT_K,
+    height: (ratchet.h + bit.h) / 10 };      // 固鎖＋軸心高度（mm），決定擊壓／暴露
+}
+
+// 單獨轉動時間（解析解）：dS/dt = -(A + k·S)·F
+function soloTime(top, launch) {
+  const F = DECAY_K / (top.inertia / 42), A = top.bit.decay, k = top.blade.drag * top.mods.drag / MAX_RPM;
+  const S0 = MAX_RPM * launch / 100;
+  return Math.log((S0 + A / k) / (STOP_RPM + A / k)) / (k * F);
+}
+
+// ======================================================================
+// 面板
+// ======================================================================
+const STAT_DEFS = [
+  { label: '攻擊力',   val: t => smashBase(t),                           max: 1.3,  fmt: v => Math.round(v * 100) },
+  { label: '防禦力',   val: t => t.blade.def * 0.6 + t.bit.stab * 0.4,   max: 1,    fmt: v => Math.round(v * 100) },
+  { label: '持久',     val: (t, p) => soloTime(t, p.launch),             max: 120,  fmt: v => v.toFixed(0) + ' 秒' },
+  { label: '爆裂抵抗', val: t => t.ratchet.resist,                       max: 1.5,  fmt: v => '×' + v.toFixed(2) },
+  { label: '機動',     val: t => t.bit.cruise,                           max: 300,  fmt: v => v + ' px/s' },
+  { label: '高度',     val: t => t.height,                               max: 24,   fmt: v => v.toFixed(1) + ' mm' },
+  { label: '總重',     val: t => t.mass,                                 max: 60,   fmt: v => v + ' g' },
+];
+
+function groupedOptions(dict, sel, groupOf, label) {
+  const groups = {};
+  for (const [k, v] of Object.entries(dict)) (groups[groupOf(v)] ||= []).push(
+    `<option value="${k}" ${k === sel ? 'selected' : ''}>${label(v)}</option>`);
+  return Object.entries(groups).map(([g, opts]) => `<optgroup label="${g}">${opts.join('')}</optgroup>`).join('');
+}
+
+const tagText = (tags, dict) => tags.map(t => dict[t].label).join('、');
+
+// 對戰資訊：左右對照的列（live 即時狀態、count 對戰統計、stat 零件數值）
+const VS_ROWS = [
+  { group: '即時狀態' },
+  { label: '轉速',       kind: 'live',  val: p => Math.max(0, p.spin),          max: MAX_RPM, fmt: v => Math.round(v).toLocaleString() + ' rpm', color: p => p.color },
+  { label: '固鎖鎖定度', kind: 'live',  val: p => Math.max(0, p.lock),          max: 100,     fmt: v => Math.round(v) + '%', color: () => '#c9a227' },
+  { label: '姿勢',       kind: 'live',  val: p => Math.max(0, 1 - p.tilt) * 100, max: 100,    fmt: v => Math.round(v) + '%', color: () => '#2fa3a0' },
+  { group: '對戰統計' },
+  { label: '撞擊次數',   kind: 'count', val: p => p.hits,   fmt: v => v },
+  { label: '極限衝刺',   kind: 'count', val: p => p.dashes, fmt: v => v },
+  { label: '削減對手轉速', kind: 'count', val: p => p.dealt,  fmt: v => Math.round(v).toLocaleString() + ' rpm' },
+  { label: '奪取轉速',   kind: 'count', val: p => p.stolen, fmt: v => Math.round(v).toLocaleString() + ' rpm' },
+  { group: '零件數值' },
+  ...STAT_DEFS.map(s => ({ label: s.label, kind: 'stat', stat: s })),
+];
+
+function buildInfo() {
+  const box = document.getElementById('vsRows');
+  for (const r of VS_ROWS) {
+    if (r.group) { box.insertAdjacentHTML('beforeend', `<div class="vs-group">${r.group}</div>`); continue; }
+    const el = document.createElement('div');
+    el.className = 'vs-row' + (r.kind === 'count' ? ' nobar' : '') + (r.kind === 'stat' ? ' stat' : '');
+    el.innerHTML = `<div class="side a"><b></b><div class="bar rev"><i></i></div></div>
+      <span class="lbl">${r.label}</span>
+      <div class="side b"><div class="bar"><i></i></div><b></b></div>`;
+    box.append(el);
+    r.ui = {};
+    for (const p of players) {
+      const side = el.querySelector(p.id === 'A' ? '.side.a' : '.side.b');
+      r.ui[p.id] = { val: side.querySelector('b'), bar: side.querySelector('i') };
+      if (r.color) r.ui[p.id].bar.style.background = r.color(p);
+    }
+  }
+  for (const p of players) document.getElementById('dot' + p.id).style.background = p.color;
+}
+
+function setRow(r, p, v, max, text) {
+  const u = r.ui[p.id];
+  u.val.textContent = text;
+  if (max) u.bar.style.width = Math.min(100, v / max * 100) + '%';
+}
+
+// 雙方的零件選擇框
+function buildPanel(p) {
+  const el = document.getElementById('parts' + p.id);
+  el.innerHTML = `
+    <h3><span class="dot" style="background:${p.color}"></span>${p.name} 零件</h3>
+    <div class="row"><label>上層：戰刃</label>
+      <select data-part="blade">${groupedOptions(BLADES, p.parts.blade, v => v.type + '型',
+        v => `${v.name}${v.spin === 'L' ? ' ↺左旋' : ''}　${v.weight}g`)}</select>
+      <div class="desc" data-d="blade"></div></div>
+    <div class="row"><label>中層：固鎖</label>
+      <select data-part="ratchet">${groupedOptions(RATCHETS, p.parts.ratchet, v => v.type + '型',
+        v => `${v.name}${v.simple ? '（Simple）' : ''}　${v.weight.toFixed(1)}g`)}</select>
+      <div class="desc" data-d="ratchet"></div></div>
+    <div class="row"><label>底層：軸心</label>
+      <select data-part="bit">${groupedOptions(BITS, p.parts.bit, v => `${v.cat}・${v.type}`,
+        v => `${v.code}　${v.en}`)}</select>
+      <div class="desc" data-d="bit"></div></div>
+    <div class="row"><label>發射力<b data-v="launch"></b></label>
+      <input type="range" min="60" max="100" step="1" value="${p.launch}"></div>`;
+  p.ui = { el, combo: document.getElementById('combo' + p.id),
+    selects: el.querySelectorAll('select'), launch: el.querySelector('input[type=range]') };
+  p.ui.selects.forEach(s => s.onchange = () => { p.parts[s.dataset.part] = s.value; reset(); });
+  p.ui.launch.oninput = () => { p.launch = +p.ui.launch.value; reset(); };
+}
+
+function syncPanel(p) {
+  const t = buildTop(p.parts), el = p.ui.el;
+  p.ui.combo.textContent = `${t.blade.name} ${t.ratchet.name}${t.bit.code}　${t.dir > 0 ? '↻ 右旋' : '↺ 左旋'}`;
+  const bt = tagText(t.blade.tags, BLADE_TAGS);
+  el.querySelector('[data-d=blade]').textContent =
+    `${t.blade.code} · ${t.blade.en} · ${t.blade.weight} g${bt ? ' · 特性：' + bt : ''}${t.blade.desc ? ' · ' + t.blade.desc : ''}`;
+  el.querySelector('[data-d=ratchet]').textContent =
+    `${t.ratchet.grade}（約 ${t.ratchet.weight.toFixed(1)} g）· 凸點 ${t.ratchet.n} · 高 ${(t.ratchet.h / 10).toFixed(1)} mm · ${t.ratchet.note}${t.ratchet.simple ? ' · 入門簡化型' : ''}`;
+  const it = tagText(t.bit.tags, BIT_TAGS);
+  el.querySelector('[data-d=bit]').textContent =
+    `${t.bit.cat} · ${t.bit.gearKnown ? t.bit.gear + ' 齒' : '齒數未記載'} · 高 ${(t.bit.h / 10).toFixed(1)} mm · ${t.bit.grade}${t.bit.est ? '（估）' : ''}${it ? ' · ' + it : ''} · ${t.bit.desc}`;
+  el.querySelector('[data-v=launch]').textContent = p.launch + '%';
+  for (const r of VS_ROWS) if (r.kind === 'stat') {
+    const v = r.stat.val(t, p);
+    setRow(r, p, v, r.stat.max, r.stat.fmt(v));
+  }
+  const locked = state !== 'idle';
+  p.ui.selects.forEach(s => s.disabled = locked);
+  p.ui.launch.disabled = locked;
+}
+
+function updateHud() {
+  for (const r of VS_ROWS) if (r.kind === 'live' || r.kind === 'count')
+    for (const p of players) { const v = r.val(p); setRow(r, p, v, r.max, r.fmt(v)); }
+  timeEl.textContent = simTime.toFixed(2) + ' 秒';
+}
+
+// ======================================================================
+// 模擬
+// ======================================================================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const btnPlay = document.getElementById('btnPlay');
+// 播放鍵：進行中顯示暫停，其餘顯示播放（開始／繼續／再來一場）
+function setPlay() {
+  const running = state === 'running';
+  btnPlay.textContent = running ? '⏸' : '▶';
+  btnPlay.title = running ? '暫停' : state === 'paused' ? '繼續' : state === 'idle' ? '開始' : '再來一場';
+}
+const timeEl = document.getElementById('time');
+const seedEl = document.getElementById('seed');
+let state = 'idle';   // idle | running | paused | finishing（決勝演出） | over
+let finishT = 0;
+let simTime = 0, result = null, floaters = [], sparks = [], frags = [], dashFx = [];   // dashFx：極限衝刺時齒軌發光（純視覺）
+// 撞擊特寫用（純視覺）：最近一次撞擊的位置與力道，impactSeq 每次撞擊 +1 供 3D 判斷是否有新撞擊
+let impactSeq = 0, lastImpact = null, closeupOn = true;
+let rng = Math.random, contact = false, contactCd = 0, playSpeed = 1, playedSeed = 0;
+
+function newSeed() { seedEl.value = 1 + Math.floor(Math.random() * 999999); }
+
+function reset() {
+  const starts = [[-0.62, -0.5], [0.62, 0.5]];
+  players.forEach((p, i) => {
+    Object.assign(p, buildTop(p.parts), {
+      x: starts[i][0] * STADIUM.a, y: starts[i][1] * STADIUM.b, vx: 0, vy: 0, angle: 0,
+      spin: MAX_RPM * p.launch / 100, lock: 100, dead: null,
+      onWall: false, dashCd: 0, flash: 0, trail: [], trailT: 0,
+      tilt: 0, hits: 0, dashes: 0, dealt: 0, stolen: 0, visSpin: 0, fallT: 0,
+    });
+  });
+  simTime = 0; result = null; floaters = []; sparks = []; frags = []; dashFx = []; lastImpact = null;
+  contact = false; contactCd = 0;
+  state = 'idle';
+  setPlay();
+  players.forEach(syncPanel);
+  updateHud();
+}
+
+function launch() {
+  if (!(+seedEl.value > 0)) newSeed();
+  playedSeed = +seedEl.value;
+  rng = mulberry32(playedSeed);
+  for (const p of players) {
+    p.spin *= 1 - LAUNCH_VAR + rng() * 2 * LAUNCH_VAR;   // 發射力誤差
+    p.tilt = rng() * LAUNCH_TILT;                         // 開場姿勢不一定完全直立
+    // 朝場地中心偏 45° 斜向切入（避免開場正面對撞），再加隨機偏角
+    const base = Math.atan2(-p.y, -p.x) + Math.PI / 4;
+    const a = base + (rng() * 2 - 1) * 25 * Math.PI / 180;
+    const sp = 120 + p.bit.cruise * 0.6;
+    p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp;
+  }
+  players.forEach(syncPanel);
+}
+
+const rand = (lo, hi) => lo + rng() * (hi - lo);
+// 傾斜難易度：軸心／上蓋的抑制傾斜特性 × 防震（防震越高越不易傾斜）
+const tiltRes = p => p.bit.tilt * p.mods.tiltIn * (1.5 - p.bit.stab);
+
+function step(dt) {
+  const [a, b] = players;
+
+  for (const p of players) {
+    const sr = p.spin / MAX_RPM;
+    // 地形坡度：沿高度梯度往低處滑
+    const gx = (STADIUM.height(p.x + 1, p.y) - STADIUM.height(p.x - 1, p.y)) / 2;
+    const gy = (STADIUM.height(p.x, p.y + 1) - STADIUM.height(p.x, p.y - 1)) / 2;
+    p.vx -= GRAVITY * gx * dt; p.vy -= GRAVITY * gy * dt;
+    // 軸心驅動：爬坡時軸心摩擦把行進方向轉向下坡（衝回中心），
+    // 加上迴轉方向造成的少量偏轉（左右旋相反），形成會慢慢旋轉的花瓣狀軌跡；並維持巡航速度（隨轉速下降）
+    const sp = Math.hypot(p.vx, p.vy), slope = Math.hypot(gx, gy);
+    if (sp > 1e-3) {
+      let turn = -p.dir * p.bit.grip * CURVE * dt;
+      // 不規則軸心（Quake）：隨機跳向
+      if (p.bit.erratic && rng() < ERRATIC_RATE * dt) turn += rand(-1, 1);
+      if (slope > 1e-6) {
+        const hx = p.vx / sp, hy = p.vy / sp, dx = -gx / slope, dy = -gy / slope;
+        const diff = Math.atan2(hx * dy - hy * dx, hx * dx + hy * dy);
+        const max = p.bit.grip * STEER * slope * dt;
+        turn += Math.max(-max, Math.min(max, diff));
+      }
+      const c = Math.cos(turn), s = Math.sin(turn);
+      [p.vx, p.vy] = [p.vx * c - p.vy * s, p.vx * s + p.vy * c];
+      const target = p.bit.cruise * Math.sqrt(sr);
+      const nsp = Math.min(VMAX, Math.max(0, sp + p.bit.grip * DRIVE_K * (target - sp) * dt) * (1 - DAMPING * dt));
+      p.vx *= nsp / sp; p.vy *= nsp / sp;
+    }
+    // 傾斜時沿傾倒方向（隨歲差旋轉）滑行
+    const prec = p.angle * 0.13;
+    const drift = TILT_DRIFT * p.tilt * (1 - p.bit.stab) * dt;   // 防震高（尖軸、高摩擦）的軸心較能釘住位置
+    p.vx += Math.cos(prec) * drift; p.vy += Math.sin(prec) * drift;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+
+    // 傾斜（姿勢）：低速停在坡面、轉速過低時越來越傾斜；轉速越高越能自我回正
+    const tiltGain = (SLOPE_TILT * slope * Math.max(0, 1 - sp / 150) + LOWSPIN_TILT * Math.max(0, 0.3 - sr))
+      * tiltRes(p);
+    p.tilt = Math.max(0, p.tilt + (tiltGain - TILT_RECOVER * sr * (0.5 + p.bit.stab) * p.tilt) * dt);
+
+    // 轉速衰減：軸心摩擦 + 戰刃風阻（越重越能維持），傾斜時刃緣擦地額外損耗
+    p.spin -= (p.bit.decay + p.blade.drag * p.mods.drag * sr) * DECAY_K / (p.inertia / 42) * (1 + TILT_DECAY * p.tilt) * dt;
+    p.angle += p.dir * sr * 2 * Math.PI * 8 * dt;   // 畫面旋轉（已縮放，避免視覺混疊）
+    p.dashCd = Math.max(0, p.dashCd - dt);
+    p.flash = Math.max(0, p.flash - dt);
+
+    collideStadium(p);
+
+    p.trailT += dt;
+    if (p.trailT >= 1 / 30) { p.trailT = 0; p.trail.push([p.x, p.y]); if (p.trail.length > 90) p.trail.shift(); }
+  }
+
+  collideTops(a, b);
+
+  simTime += dt;
+
+  // 勝負判定
+  let out = players.filter(p => p.lock <= 0 || p.spin <= STOP_RPM || p.tilt >= 1);   // 傾斜到底也算倒下
+  if (out.length === 2) {
+    // 同一步雙方都倒下：剩餘鎖定度＋轉速較高者撐住，完全相同才平手
+    const score = p => p.lock / 100 + p.spin / MAX_RPM - p.tilt, sa = score(a), sb = score(b);
+    if (sa !== sb) out = [sa < sb ? a : b];
+  }
+  if (out.length) {
+    for (const p of out) {
+      p.dead = p.lock <= 0 ? 'burst' : 'spin';
+      if (p.dead === 'burst') spawnFrags(p);
+      p.spin = Math.max(0, p.spin);
+    }
+    if (out.length === 2) result = { draw: true };
+    else {
+      const loser = out[0], winner = players.find(p => p !== loser);
+      winner.lock = Math.max(1, winner.lock); winner.spin = Math.max(STOP_RPM + 1, winner.spin); winner.tilt = Math.min(0.99, winner.tilt);
+      result = loser.dead === 'burst'
+        ? { winner, finish: '爆裂終結', pts: 2 }
+        : { winner, finish: '旋轉終結', pts: 1 };
+    }
+    state = 'finishing';   // 勝負已定，進入決勝演出（純視覺），演完才完全靜止
+    finishT = 0;
+    players.forEach(p => { p.visSpin = p.spin / MAX_RPM; p.fallT = 0; });
+    players.forEach(p => p.flash = 0);
+    setPlay();
+  }
+}
+
+function collideStadium(p) {
+  // 外圍橢圓牆（齒軌）
+  const ia = STADIUM.a - p.R, ib = STADIUM.b - p.R;
+  const f = (p.x / ia) ** 2 + (p.y / ib) ** 2;
+  let nx = p.x / (ia * ia), ny = p.y / (ib * ib);
+  const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+  if (f > 1) {
+    p.x /= Math.sqrt(f); p.y /= Math.sqrt(f);
+    const vn = p.vx * nx + p.vy * ny;
+    if (vn > 0) {
+      p.vx -= (1 + E_WALL) * vn * nx; p.vy -= (1 + E_WALL) * vn * ny;
+      p.spin -= vn * p.inertia * SPIN_LOSS_K * 0.15;
+    }
+  }
+  // 極限衝刺：軸心齒輪進入外圍齒軌區時咬住齒軌，沿牆面高速衝出（方向由迴轉方向決定，左右旋相反）
+  const onRail = (p.x / (ia - RAIL_ZONE)) ** 2 + (p.y / (ib - RAIL_ZONE)) ** 2 > 1;
+  if (onRail) {
+    if (!p.onWall && p.dashCd === 0 && rng() < p.bit.dash) {
+      const tx = p.dir * ny, ty = -p.dir * nx;
+      const vt = p.vx * tx + p.vy * ty;
+      const boost = DASH_SPEED * p.bit.dash * p.bit.dashSpeed * Math.sqrt(p.spin / MAX_RPM);
+      if (boost > vt) {
+        p.vx += (boost - vt) * tx; p.vy += (boost - vt) * ty;
+        p.spin -= 120 * p.bit.dash;
+        p.dashCd = DASH_CD; p.dashes++;
+        dashFx.push({ x: p.x, y: p.y, t: 0 });
+        floaters.push({ x: p.x, y: p.y - p.R - 10, text: '極限衝刺!', color: p.bit.color, t: 0 });
+      }
+    }
+    p.onWall = true;
+  } else {
+    p.onWall = false;
+  }
+
+  // 場中牆壁（線段）
+  for (const w of STADIUM.walls) {
+    const [qx, qy] = closestOnSeg(w.x1, w.y1, w.x2, w.y2, p.x, p.y);
+    const dx = p.x - qx, dy = p.y - qy, d = Math.hypot(dx, dy);
+    if (d < p.R && d > 1e-6) {
+      const nx = dx / d, ny = dy / d;
+      p.x = qx + nx * p.R; p.y = qy + ny * p.R;
+      const vn = p.vx * nx + p.vy * ny;
+      if (vn < 0) {
+        p.vx -= (1 + E_WALL) * vn * nx; p.vy -= (1 + E_WALL) * vn * ny;
+        p.spin += vn * p.inertia * SPIN_LOSS_K * 0.15;
+      }
+    }
+  }
+}
+
+function closestOnSeg(x1, y1, x2, y2, px, py) {
+  const vx = x2 - x1, vy = y2 - y1, len2 = vx * vx + vy * vy;
+  const t = len2 ? Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / len2)) : 0;
+  return [x1 + vx * t, y1 + vy * t];
+}
+
+// 戰刃基本撞擊力：類型 × 戰刃重量係數（以 35 g 為基準，指數 0.5 × WEIGHT_K 壓縮重量差）× 零件特性
+const smashBase = t => t.blade.smash * (t.blade.weight / 35) ** (0.5 * WEIGHT_K) * t.mods.smashOut;
+
+// 實際撞擊力：轉速越高、相對速度越快越強（極限衝刺後的撞擊最猛）；整體較高者由上往下擊壓有加成（每 mm +20%）
+function smashOf(att, def, closing) {
+  return SMASH_K * smashBase(att) * (att.spin / MAX_RPM) * Math.max(0.5, Math.min(1.6, 0.5 + closing / 350))
+    * (1 + 0.2 * Math.max(0, att.height - def.height)) * rand(0.85, 1.15);
+}
+
+function collideTops(a, b) {
+  contactCd = Math.max(0, contactCd - DT);
+  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6, minD = a.R + b.R;
+  if (d >= minD) { contact = false; return; }
+  const nx = dx / d, ny = dy / d, ima = 1 / a.inertia, imb = 1 / b.inertia, ov = minD - d;
+  // 中心爭奪：互相推擠時，推擠力（等效重量 × 防震 × 內重心等特性、姿勢越穩越強）較高的一方被推得少，能佔住中心
+  const hold = p => p.inertia * (1 + 2 * p.bit.stab) / p.mods.knockIn * (1 - 0.5 * Math.min(1, p.tilt));
+  const ha = hold(a), hb = hold(b);
+  a.x -= nx * ov * hb / (ha + hb); a.y -= ny * ov * hb / (ha + hb);
+  b.x += nx * ov * ha / (ha + hb); b.y += ny * ov * ha / (ha + hb);
+
+  const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+  const j = vn > 0 ? (1 + E_TOP) * vn / (ima + imb) : 0;
+  let jA = j, jB = j;
+
+  // 接觸「開始」時才結算一次戰刃撞擊
+  if (!contact && contactCd === 0) {
+    // 反向迴轉：接觸面同向移動，撞擊與轉速損失都較柔和，但轉速會互相拉近（奪取）
+    const opposite = a.dir !== b.dir, soft = opposite ? OPPOSITE_SOFT : 1;
+    const sA = smashOf(a, b, vn), sB = smashOf(b, a, vn);
+    for (const [att, def, sAtt] of [[a, b, sA], [b, a, sB]]) {
+      const knock = sAtt * att.mods.knockOut * def.mods.knockIn * soft
+        * (1 - 0.5 * def.blade.def) * (1 - 0.5 * def.bit.stab);
+      if (def === b) jB += knock; else jA += knock;
+      // 防禦型戰刃吸收衝擊：自己少掉轉速，攻擊方反而承受較大反作用
+      const loss = (j * 0.5 + sAtt * (1 - 0.6 * def.blade.def)) * SPIN_LOSS_K * att.mods.lossOut * def.mods.lossIn * soft;
+      def.spin -= loss; att.dealt += loss;
+      att.spin -= sAtt * (RECOIL_K + 0.6 * def.blade.def) * SPIN_LOSS_K * soft;
+      // 整體較高的一方，被較低的對手由下方撞到時更容易爆裂（每 mm +30%）；轉速越低越容易爆裂
+      const expose = 1 + 0.3 * Math.max(0, def.height - att.height);
+      def.lock -= sAtt / SMASH_K * BURST_K * expose * att.mods.burstOut * def.mods.burstIn * soft
+        * (1 - 0.5 * def.blade.def) / def.ratchet.resist * (1.6 - 0.6 * def.spin / MAX_RPM) * rand(0.6, 1.4);
+      att.hits++;
+      // 撞擊造成傾斜：Smash／Upper 更容易讓對手姿勢崩倒，轉速越低越容易被撞歪
+      def.tilt += sAtt / SMASH_K * TILT_HIT * att.mods.tiltOut * tiltRes(def) * soft * (1.5 - def.spin / MAX_RPM);
+      def.flash = 0.1;
+      floaters.push({ x: def.x, y: def.y - def.R - 8, text: '-' + Math.round(loss), color: att.color, t: 0 });
+    }
+    if (opposite) {
+      const [hi, lo] = a.spin > b.spin ? [a, b] : [b, a];
+      const d = (hi.spin - lo.spin) * STEAL_K * Math.max(a.mods.steal, b.mods.steal);
+      hi.spin -= d; lo.spin += d; lo.stolen += d;
+      if (d >= 1) floaters.push({ x: lo.x, y: lo.y + lo.R + 18, text: '+' + Math.round(d), color: '#3fa66b', t: 0 });
+    }
+    sparks.push({ x: a.x + nx * a.R, y: a.y + ny * a.R, t: 0 });
+    lastImpact = { x: a.x + nx * a.R, y: a.y + ny * a.R, ax: a.x, ay: a.y, bx: b.x, by: b.y, vn,
+                   burst: a.lock <= 0 || b.lock <= 0 };
+    impactSeq++;
+    contactCd = CONTACT_CD;
+  } else if (j > 0) {
+    a.spin -= j * SPIN_LOSS_K * 0.15; b.spin -= j * SPIN_LOSS_K * 0.15;
+  }
+  contact = true;
+
+  a.vx -= nx * jA * ima; a.vy -= ny * jA * ima;
+  b.vx += nx * jB * imb; b.vy += ny * jB * imb;
+}
+
+function spawnFrags(p) {
+  // 爆裂：三層零件四散（純視覺，不影響計算）
+  ['blade', 'ratchet', 'bit'].forEach((kind, i) => {
+    const ang = Math.random() * Math.PI * 2, sp = 180 + Math.random() * 160;
+    frags.push({ kind, p, x: p.x, y: p.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+                 rot: p.angle, vr: (Math.random() - 0.5) * 20,
+                 z: 0, vz: 160 + Math.random() * 120, tumble: 0 });   // z／tumble 只給 3D 畫面用
+  });
+}
+
+// 決勝演出的時間倍率：慢動作 → 漸漸回到正常
+function finishRate() {
+  if (finishT < SLOWMO_TIME) return SLOWMO_RATE;
+  return SLOWMO_RATE + (1 - SLOWMO_RATE) * Math.min(1, (finishT - SLOWMO_TIME) / RAMP_TIME);
+}
+
+// 決勝後的動作（純視覺，不影響結果）：滑行減速、自轉變慢、敗方逐漸倒下、碎片落地
+function updateFinish(dt) {
+  for (const p of players) {
+    if (p.dead === 'burst') continue;
+    const k = Math.exp(-(p.dead ? 3 : 1.5) * dt);
+    p.vx *= k; p.vy *= k;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const ia = STADIUM.a - p.R, ib = STADIUM.b - p.R, q = (p.x / ia) ** 2 + (p.y / ib) ** 2;
+    if (q > 1) { p.x /= Math.sqrt(q); p.y /= Math.sqrt(q); p.vx *= -0.3; p.vy *= -0.3; }
+    p.visSpin *= Math.exp(-(p.dead ? 4 : 1) * dt);
+    p.angle += p.dir * p.visSpin * 2 * Math.PI * 8 * dt;
+    if (p.dead) p.fallT = Math.min(1, p.fallT + dt / 0.8);
+  }
+  updateFrags(dt);
+}
+
+function updateFrags(dt) {
+  for (const f of frags) {
+    f.x += f.vx * dt; f.y += f.vy * dt; f.rot += f.vr * dt;
+    // 3D：零件往上彈起再落地翻滾
+    f.vz -= 700 * dt; f.z += f.vz * dt;
+    if (f.z < 0) { f.z = 0; f.vz = -f.vz * 0.3; }
+    f.tumble = Math.min(Math.PI, f.tumble + 8 * dt);   // 空中翻面後平躺
+    const k = Math.pow(0.15, dt); f.vx *= k; f.vy *= k; f.vr *= k;
+    const ia = STADIUM.a - 8, ib = STADIUM.b - 8, q = (f.x / ia) ** 2 + (f.y / ib) ** 2;
+    if (q > 1) { f.x /= Math.sqrt(q); f.y /= Math.sqrt(q); f.vx *= -0.5; f.vy *= -0.5; }
+  }
+}
+
+// ======================================================================
+// 繪圖
+// ======================================================================
+let stadiumImg = renderStadium();
+// 切換深淺色時重新烘焙場地
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { stadiumImg = renderStadium(); });
+
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+
+function renderStadium() {
+  const off = document.createElement('canvas');
+  off.width = W; off.height = H;
+  const o = off.getContext('2d');
+  const img = o.createImageData(W, H), data = img.data;
+  const lo = hexRgb(cssVar('--st-low')), hi = hexRgb(cssVar('--st-high'));
+  let hMin = Infinity, hMax = -Infinity;
+  for (let y = -STADIUM.b; y <= STADIUM.b; y += 4)
+    for (let x = -STADIUM.a; x <= STADIUM.a; x += 4)
+      if ((x / STADIUM.a) ** 2 + (y / STADIUM.b) ** 2 <= 1) {
+        const h = STADIUM.height(x, y); hMin = Math.min(hMin, h); hMax = Math.max(hMax, h);
+      }
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const x = px - CX + 0.5, y = py - CY + 0.5;
+    if ((x / STADIUM.a) ** 2 + (y / STADIUM.b) ** 2 > 1) continue;
+    const h = STADIUM.height(x, y), t = (h - hMin) / ((hMax - hMin) || 1);
+    const contour = (h / 4) % 1 < 0.07 ? 0.93 : 1;     // 每 4mm 一條等高線
+    const i = (py * W + px) * 4;
+    for (let c = 0; c < 3; c++) data[i + c] = (lo[c] + (hi[c] - lo[c]) * t) * contour;
+    data[i + 3] = 255;
+  }
+  o.putImageData(img, 0, 0);
+  // 齒軌帶（X Line）：外牆內側一圈，軸心碰到帶內緣的齒即可能觸發極限衝刺（3D 碗面也用這張圖當貼圖）
+  const ra = STADIUM.a - RAIL_BAND, rb = STADIUM.b - RAIL_BAND;
+  o.fillStyle = 'rgba(60,70,90,.13)';
+  o.beginPath();
+  o.ellipse(CX, CY, STADIUM.a, STADIUM.b, 0, 0, Math.PI * 2);
+  o.ellipse(CX, CY, ra, rb, 0, 0, Math.PI * 2, true);
+  o.fill();
+  o.strokeStyle = 'rgba(60,70,90,.55)'; o.lineWidth = 2;
+  o.beginPath(); o.ellipse(CX, CY, ra, rb, 0, 0, Math.PI * 2); o.stroke();
+  o.lineWidth = 2.5;
+  for (let i = 0; i < RAIL_TEETH; i++) {
+    const t = i / RAIL_TEETH * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+    o.beginPath();
+    o.moveTo(CX + c * ra, CY + s * rb);
+    o.lineTo(CX + c * (ra + 8), CY + s * (rb + 8));
+    o.stroke();
+  }
+  // 外圍齒軌牆
+  o.strokeStyle = cssVar('--rail'); o.lineWidth = 10;
+  o.beginPath(); o.ellipse(CX, CY, STADIUM.a + 5, STADIUM.b + 5, 0, 0, Math.PI * 2); o.stroke();
+  o.strokeStyle = 'rgba(255,255,255,.35)'; o.lineWidth = 4; o.setLineDash([3, 5]);
+  o.beginPath(); o.ellipse(CX, CY, STADIUM.a + 2, STADIUM.b + 2, 0, 0, Math.PI * 2); o.stroke();
+  o.setLineDash([]);
+  // 場中牆壁
+  o.strokeStyle = cssVar('--rail'); o.lineWidth = 6; o.lineCap = 'round';
+  for (const w of STADIUM.walls) {
+    o.beginPath(); o.moveTo(CX + w.x1, CY + w.y1); o.lineTo(CX + w.x2, CY + w.y2); o.stroke();
+  }
+  return off;
+}
+
+// 戰刃外型：以極座標半徑函式描述（1 = 碰撞半徑）
+function bladeRadius(shape, n, phi) {
+  const u = (phi * n / (2 * Math.PI)) % 1;
+  switch (shape) {
+    case 'claw':   return 0.66 + 0.34 * (u < 0.75 ? Math.pow(u / 0.75, 1.6) : (1 - u) / 0.25);   // 緩升急降的金屬爪
+    case 'blade':  return 0.74 + 0.26 * Math.sqrt(Math.sin(u * Math.PI));
+    case 'shield': return 0.88 + 0.12 * Math.pow(Math.abs(Math.cos(u * Math.PI)), 4);
+    default:       return 0.95 + 0.05 * Math.cos(u * 2 * Math.PI);                                // ring：近乎正圓
+  }
+}
+
+function bladePath(blade, R) {
+  const n = Math.min(blade.prot, 24);   // 刃數太多（如六十枚）時外觀以 24 枚表現
+  ctx.beginPath();
+  for (let i = 0; i <= 144; i++) {
+    const phi = i / 144 * Math.PI * 2, r = R * bladeRadius(blade.shape, n, phi);
+    i ? ctx.lineTo(Math.cos(phi) * r, Math.sin(phi) * r) : ctx.moveTo(Math.cos(phi) * r, Math.sin(phi) * r);
+  }
+  ctx.closePath();
+}
+
+function drawRatchet(r, rr) {
+  ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2);
+  ctx.fillStyle = r.n === 'M' ? '#9aa3b0' : '#454a55'; ctx.fill();   // M：金屬固鎖
+  ctx.fillStyle = '#d3d8e0';
+  for (let i = 0; i < (+r.n || 0); i++) {
+    ctx.save(); ctx.rotate(i * Math.PI * 2 / r.n);
+    ctx.fillRect(rr - 5, -2, 4, 4);
+    ctx.restore();
+  }
+}
+
+function drawBit(bit, rr) {
+  ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2);
+  ctx.fillStyle = bit.color; ctx.fill();
+  ctx.beginPath(); ctx.arc(-rr * 0.3, -rr * 0.3, rr * 0.35, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fill();
+}
+
+function drawTop(p) {
+  if (p.dead === 'burst') return;
+  const sr = p.spin / MAX_RPM, R = p.R;
+  // 傾斜時沿歲差方向晃動並壓扁（純視覺）
+  const tilt = p.dead ? 0 : Math.min(1, p.tilt), prec = p.angle * 0.13, wob = tilt * 8;
+  const x = CX + p.x + Math.cos(prec) * wob, y = CY + p.y + Math.sin(prec) * wob;
+  const sh = 2 + (p.height - 16) * 1.2;   // 整體越高，影子越遠
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,.22)';
+  ctx.beginPath(); ctx.arc(sh, sh, R, 0, Math.PI * 2); ctx.fill();
+  if (p.dead === 'spin') ctx.scale(1, 1 - 0.18 * p.fallT);   // 倒下（決勝演出中逐漸倒下）
+  ctx.rotate(prec); ctx.scale(1 - 0.3 * tilt, 1); ctx.rotate(-prec);
+  ctx.rotate(p.angle);
+  ctx.scale(1, p.dir);                          // 左旋陀螺外型左右鏡像
+  bladePath(p.blade, R);
+  ctx.fillStyle = p.dead ? '#8b919c' : p.color; ctx.fill();
+  ctx.lineWidth = p.flash > 0 ? 3 : 1.5;
+  ctx.strokeStyle = p.flash > 0 ? '#fff' : 'rgba(0,0,0,.35)'; ctx.stroke();
+  drawRatchet(p.ratchet, R * 0.55);
+  drawBit(p.bit, R * 0.2);
+  ctx.restore();
+}
+
+function drawFrag(f) {
+  ctx.save();
+  ctx.translate(CX + f.x, CY + f.y); ctx.rotate(f.rot);
+  if (f.kind === 'blade') {
+    bladePath(f.p.blade, f.p.R);
+    ctx.moveTo(f.p.R * 0.5, 0); ctx.arc(0, 0, f.p.R * 0.5, 0, Math.PI * 2);   // 中空
+    ctx.fillStyle = f.p.color; ctx.fill('evenodd');
+  } else if (f.kind === 'ratchet') drawRatchet(f.p.ratchet, f.p.R * 0.55);
+  else drawBit(f.p.bit, f.p.R * 0.2);
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(stadiumImg, 0, 0);
+  // 極限衝刺：觸發位置附近的齒軌發光
+  for (const d of dashFx) {
+    const ang = railAngle(d.x, d.y);
+    ctx.globalAlpha = 1 - d.t / DASH_FX_TIME;
+    ctx.strokeStyle = '#f5b301'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.ellipse(CX, CY, STADIUM.a - RAIL_BAND + 4, STADIUM.b - RAIL_BAND + 4, 0, ang - DASH_FX_SPAN, ang + DASH_FX_SPAN);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // 移動軌跡
+  for (const p of players) {
+    const tr = p.trail;
+    ctx.strokeStyle = p.color; ctx.lineWidth = 2;
+    for (let i = 1; i < tr.length; i++) {
+      ctx.globalAlpha = i / tr.length * 0.35;
+      ctx.beginPath(); ctx.moveTo(CX + tr[i - 1][0], CY + tr[i - 1][1]); ctx.lineTo(CX + tr[i][0], CY + tr[i][1]); ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  players.forEach(drawTop);
+  frags.forEach(drawFrag);
+  drawEffects(ctx, (x, y) => [CX + x, CY + y]);
+}
+
+// 火花、飄字、勝利橫幅（2D／3D 共用；proj 把場地座標轉成畫布座標，3D 時為投影）
+function drawEffects(c, proj) {
+  c.strokeStyle = '#f5b301'; c.lineWidth = 2; c.lineCap = 'round';
+  for (const s of sparks) {
+    const [sx, sy] = proj(s.x, s.y), k = s.t / 0.3, r1 = 4 + k * 10, r2 = 10 + k * 20;
+    c.globalAlpha = 1 - k;
+    c.beginPath();
+    for (let n = 0; n < 8; n++) {
+      const ang = n * Math.PI / 4;
+      c.moveTo(sx + Math.cos(ang) * r1, sy + Math.sin(ang) * r1);
+      c.lineTo(sx + Math.cos(ang) * r2, sy + Math.sin(ang) * r2);
+    }
+    c.stroke();
+  }
+  for (const f of floaters) {
+    const [fx, fy] = proj(f.x, f.y);
+    c.globalAlpha = 1 - f.t / 0.9;
+    c.fillStyle = f.color; c.font = 'bold 15px system-ui'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    c.fillText(f.text, fx, fy - f.t * 36);
+  }
+  c.globalAlpha = 1;
+
+  // 決勝瞬間的大字（慢動作期間放大淡入，回到正常速度時淡出）
+  if (state === 'finishing' && !result.draw) {
+    const fadeIn = Math.min(1, finishT / 0.25), fadeOut = 1 - Math.max(0, (finishT - SLOWMO_TIME) / RAMP_TIME);
+    c.save();
+    c.globalAlpha = Math.max(0, Math.min(fadeIn, fadeOut));
+    c.translate(CX, H * 0.42); c.scale(0.8 + 0.2 * fadeIn, 0.8 + 0.2 * fadeIn);
+    c.font = 'bold 54px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 6; c.strokeStyle = 'rgba(0,0,0,.55)'; c.strokeText(result.finish + '！', 0, 0);
+    c.fillStyle = result.finish === '爆裂終結' ? '#f5b301' : '#fff'; c.fillText(result.finish + '！', 0, 0);
+    c.restore();
+  }
+
+  if (state === 'over') {
+    const title = result.draw ? '平手' : `${result.winner.name} 勝利`;
+    const sub = (result.draw ? '雙方同時倒下' : `${result.finish}  +${result.pts} 分`)
+      + `　·　${simTime.toFixed(2)} 秒　·　種子 ${playedSeed}`;
+    c.fillStyle = 'rgba(0,0,0,.55)';
+    c.beginPath(); c.roundRect(CX - 220, 16, 440, 76, 12); c.fill();
+    c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    c.font = 'bold 30px system-ui'; c.fillText(title, CX, 54);
+    c.font = '15px system-ui'; c.fillText(sub, CX, 80);
+  }
+}
+
+// ======================================================================
+// 主迴圈與控制
+// ======================================================================
+let last = performance.now(), acc = 0;
+function loop(now) {
+  const elapsed = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (state === 'running') {
+    acc += elapsed * playSpeed * SPEED_BASE;   // 倍速只改變每幀跑幾步，不影響計算結果
+    while (acc >= DT && state === 'running') { step(DT); acc -= DT; }
+    updateHud();
+  } else {
+    acc = 0;
+  }
+  // 決勝演出：先慢動作再回到正常速度，最後完全靜止
+  let rate = 1;
+  if (state === 'finishing') {
+    rate = finishRate();
+    updateFinish(elapsed * rate);
+    finishT += elapsed;
+    if (finishT >= SETTLE_TIME) {
+      state = 'over';
+      players.forEach(p => { p.vx = p.vy = 0; p.visSpin = 0; if (p.dead) p.fallT = 1; });
+    }
+  }
+  // 飄字與火花依真實時間淡出（純視覺），高倍速下也看得到；慢動作時跟著變慢
+  floaters.forEach(f => f.t += elapsed * rate);
+  floaters = floaters.filter(f => f.t < 0.9);
+  sparks.forEach(s => s.t += elapsed * rate);
+  sparks = sparks.filter(s => s.t < 0.3);
+  dashFx.forEach(d => d.t += elapsed * rate);
+  dashFx = dashFx.filter(d => d.t < DASH_FX_TIME);
+  if (viewWrap.dataset.view === '3d') View3D.render(); else draw();
+  requestAnimationFrame(loop);
+}
+
+// 視角切換：3D 需等 Three.js（CDN）載入完成，載入失敗時維持 2D
+const viewWrap = document.getElementById('viewWrap');
+let view = '3d';   // 3d（自由視角）| povA | povB（陀螺視角）| 2d
+function applyView() { viewWrap.dataset.view = view !== '2d' && window.View3D ? '3d' : '2d'; }
+const viewBtns = document.querySelectorAll('#viewSeg button');
+function setView(v) {
+  view = v;
+  viewBtns.forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.getElementById('hint3d').textContent = v === '3d'
+    ? '拖曳旋轉・滾輪縮放・右鍵平移・點兩下回預設視角' : '陀螺視角跟拍中・點兩下回自由視角';
+  applyView();
+}
+viewBtns.forEach(btn => btn.onclick = () => setView(btn.dataset.v));
+// 撞擊特寫開關
+const btnCloseup = document.getElementById('btnCloseup');
+btnCloseup.onclick = () => { closeupOn = !closeupOn; btnCloseup.classList.toggle('on', closeupOn); };
+
+function run() { launch(); state = 'running'; setPlay(); players.forEach(syncPanel); }
+
+btnPlay.onclick = () => {
+  if (state === 'over' || state === 'finishing') { newSeed(); reset(); }
+  if (state === 'idle') run();
+  else if (state === 'running') state = 'paused';
+  else if (state === 'paused') state = 'running';
+  setPlay();
+};
+document.getElementById('btnReplay').onclick = () => {
+  if (playedSeed) seedEl.value = playedSeed;
+  reset(); run();
+};
+document.getElementById('btnReset').onclick = reset;
+document.getElementById('btnDice').onclick = () => { newSeed(); reset(); };
+// 換陀螺：隨機置換三層零件（不使用種子亂數，換完後同種子重播仍一致）
+const pickKey = obj => { const k = Object.keys(obj); return k[Math.floor(Math.random() * k.length)]; };
+function randomizeTop(p) {
+  p.parts = { blade: pickKey(BLADES), ratchet: pickKey(RATCHETS), bit: pickKey(BITS) };
+  p.ui.selects.forEach(s => s.value = p.parts[s.dataset.part]);
+  reset();
+}
+document.getElementById('btnRandA').onclick = () => randomizeTop(players[0]);
+document.getElementById('btnRandB').onclick = () => randomizeTop(players[1]);
+const speedBtns = document.querySelectorAll('#speedSeg button');
+speedBtns.forEach(btn => btn.onclick = () => {
+  playSpeed = +btn.dataset.s;
+  speedBtns.forEach(b => b.classList.toggle('on', b === btn));
+});
+
+players.forEach(buildPanel);
+buildInfo();
+// 左下：展開／收合對戰資訊
+const infoEl = document.getElementById('info'), btnInfo = document.getElementById('btnInfo');
+btnInfo.onclick = () => {
+  infoEl.hidden = !infoEl.hidden;
+  btnInfo.textContent = infoEl.hidden ? '對戰資訊 ▾' : '對戰資訊 ▴';
+  btnInfo.setAttribute('aria-expanded', String(!infoEl.hidden));
+};
+newSeed();
+reset();
+requestAnimationFrame(loop);
+</script>
+
+<!-- ====================================================================
+     3D 畫面（Three.js）：只負責繪圖，讀取上方模擬的狀態，不影響計算結果
+     ==================================================================== -->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const HS = 2;          // 地形高度縮放：1 mm → 2 單位（誇大起伏以利觀看）
+const PS = 1.2;        // 陀螺零件縮放：1 mm → 1.2 單位（與上蓋半徑約 27 單位相稱）
+const BLADE_T = 12;    // 上蓋厚度
+const RIM_Y = STADIUM.depth * HS;
+const groundY = (x, y) => STADIUM.height(x, y) * HS;
+
+const glCanvas = document.getElementById('cv3d');
+const octx = document.getElementById('cvOverlay').getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, W / H, 1, 5000);
+const DEFAULT_POS = new THREE.Vector3(0, 560, 640), DEFAULT_TARGET = new THREE.Vector3(0, 20, 0);
+camera.position.copy(DEFAULT_POS);
+const controls = new OrbitControls(camera, glCanvas);
+controls.target.copy(DEFAULT_TARGET);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.47;   // 不能轉到場地下方
+controls.minDistance = 220; controls.maxDistance = 1600;
+controls.update();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-260, 620, 320);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 1.5;   // 避免大面積曲面自我陰影（shadow acne）
+Object.assign(sun.shadow.camera, { left: -420, right: 420, top: 340, bottom: -340, near: 100, far: 1600 });
+scene.add(sun);
+
+// ---------- 場地：由 STADIUM.height 產生網格，貼上 2D 版烘焙好的明暗／等高線圖 ----------
+const stadiumTex = new THREE.CanvasTexture(stadiumImg);
+stadiumTex.colorSpace = THREE.SRGBColorSpace;
+stadiumTex.minFilter = THREE.LinearFilter;   // 720×520 非 2 的冪次，不產生 mipmap（WebGL1 下才不會變黑）
+stadiumTex.generateMipmaps = false;
+
+function buildBowl() {
+  const RINGS = 48, SEG = 160, pos = [], uv = [], idx = [];
+  const push = (x, y) => { pos.push(x, groundY(x, y), y); uv.push((x + CX) / W, 1 - (y + CY) / H); };
+  push(0, 0);
+  for (let i = 1; i <= RINGS; i++) for (let j = 0; j < SEG; j++) {
+    const t = j / SEG * Math.PI * 2, r = i / RINGS;
+    push(Math.cos(t) * STADIUM.a * r, Math.sin(t) * STADIUM.b * r);
+  }
+  const v = (i, j) => 1 + (i - 1) * SEG + (j % SEG);
+  for (let j = 0; j < SEG; j++) idx.push(0, v(1, j + 1), v(1, j));
+  for (let i = 1; i < RINGS; i++) for (let j = 0; j < SEG; j++) {
+    const a = v(i, j), b = v(i, j + 1), c = v(i + 1, j), d = v(i + 1, j + 1);
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: stadiumTex, roughness: 0.85 }));
+  m.receiveShadow = true;
+  return m;
+}
+scene.add(buildBowl());
+
+// 外圍齒軌牆
+const railMat = new THREE.MeshStandardMaterial({ color: 0x8a93a3, metalness: 0.4, roughness: 0.5, transparent: true });
+// 牆面自動透明：鏡頭越低（uFade 越大），靠鏡頭那一側的牆越透明，遠側維持實心
+const railUniforms = { uCamXZ: { value: new THREE.Vector2() }, uFade: { value: 0 } };
+railMat.onBeforeCompile = shader => {
+  Object.assign(shader.uniforms, railUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform vec2 uCamXZ;\nuniform float uFade;')
+    .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      float lw = length(vWPos.xz), lc = length(uCamXZ);
+      float nearSide = (lw > 1.0 && lc > 1.0) ? clamp(dot(vWPos.xz / lw, uCamXZ / lc), 0.0, 1.0) : 0.0;
+      gl_FragColor.a *= 1.0 - 0.85 * uFade * smoothstep(0.05, 0.6, nearSide);`);
+};
+function updateRailFade() {
+  railUniforms.uCamXZ.value.set(camera.position.x, camera.position.z);
+  // 鏡頭與垂直方向的夾角：約 50° 以內（含預設視角）不透明，72° 以上（低角度）最透明
+  const off = camera.position.clone().sub(view === '3d' ? controls.target : povLook);
+  const polar = Math.acos(Math.min(1, off.y / (off.length() || 1)));
+  railUniforms.uFade.value = THREE.MathUtils.smoothstep(polar, 0.88, 1.25);
+}
+{
+  const s = new THREE.Shape();
+  s.absellipse(0, 0, STADIUM.a + 14, STADIUM.b + 14, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absellipse(0, 0, STADIUM.a, STADIUM.b, 0, Math.PI * 2, true);
+  s.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(s, { depth: RIM_Y + 24, bevelEnabled: false, curveSegments: 128 });   // 從桌面一路蓋到邊緣上方
+  g.rotateX(-Math.PI / 2);
+  const rail = new THREE.Mesh(g, railMat);
+  rail.position.y = -4;
+  rail.castShadow = rail.receiveShadow = true;
+  scene.add(rail);
+}
+// 齒軌（X Line）的立體齒：沿齒軌帶內緣排一圈；極限衝刺時觸發位置附近的齒發光
+const TOOTH_BASE = new THREE.Color(0x5a6272), TOOTH_GLOW = new THREE.Color(0xf5b301);
+const teeth = new THREE.InstancedMesh(new THREE.BoxGeometry(8, 5, 2.4),
+  new THREE.MeshStandardMaterial({ metalness: 0.4, roughness: 0.45 }), RAIL_TEETH);
+// 發光層：不受光照、加法混色，黑色＝看不見，觸發時才亮
+const BLACK = new THREE.Color(0x000000);
+const glowTeeth = new THREE.InstancedMesh(new THREE.BoxGeometry(8, 5, 2.4),
+  new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), RAIL_TEETH);
+const toothAngle = [];
+{
+  const ra = STADIUM.a - RAIL_BAND + 4, rb = STADIUM.b - RAIL_BAND + 4, dummy = new THREE.Object3D();
+  for (let i = 0; i < RAIL_TEETH; i++) {
+    const t = i / RAIL_TEETH * Math.PI * 2, x = Math.cos(t) * ra, y = Math.sin(t) * rb;
+    dummy.position.set(x, groundY(x, y) + 2, y);
+    dummy.rotation.y = -Math.atan2(y / (rb * rb), x / (ra * ra));   // 長邊朝向法線（徑向）
+    dummy.updateMatrix();
+    teeth.setMatrixAt(i, dummy.matrix);
+    teeth.setColorAt(i, TOOTH_BASE);
+    dummy.scale.set(1.3, 1.6, 1.6);             // 發光層略大一圈
+    dummy.updateMatrix();
+    glowTeeth.setMatrixAt(i, dummy.matrix);
+    glowTeeth.setColorAt(i, BLACK);
+    dummy.scale.set(1, 1, 1);
+    toothAngle.push(t);
+  }
+  teeth.receiveShadow = true;
+  scene.add(teeth, glowTeeth);
+}
+let teethLit = false;
+const tmpColor = new THREE.Color();
+function syncTeeth() {
+  if (!dashFx.length && !teethLit) return;
+  for (let i = 0; i < RAIL_TEETH; i++) {
+    let glow = 0;
+    for (const d of dashFx) {
+      let diff = Math.abs(toothAngle[i] - railAngle(d.x, d.y)) % (Math.PI * 2);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff < DASH_FX_SPAN) glow = Math.max(glow, (1 - diff / DASH_FX_SPAN) * (1 - d.t / DASH_FX_TIME));
+    }
+    teeth.setColorAt(i, tmpColor.copy(TOOTH_BASE).lerp(TOOTH_GLOW, glow));
+    glowTeeth.setColorAt(i, tmpColor.copy(TOOTH_GLOW).multiplyScalar(glow));
+  }
+  teeth.instanceColor.needsUpdate = true;
+  glowTeeth.instanceColor.needsUpdate = true;
+  teethLit = dashFx.length > 0;
+}
+
+// 底座
+const baseMat = new THREE.MeshStandardMaterial({ color: cssVar('--line'), roughness: 1 });
+{
+  const base = new THREE.Mesh(new THREE.CircleGeometry(900, 64), baseMat);
+  base.rotation.x = -Math.PI / 2;
+  base.position.y = -4;   // 桌面在碗底下方
+  base.receiveShadow = true;
+  scene.add(base);
+}
+// 場中牆壁（STADIUM.walls）
+for (const w of STADIUM.walls) {
+  const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1), mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(len, 24, 6), railMat);
+  box.position.set(mx, groundY(mx, my) + 12, my);
+  box.rotation.y = -Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+  box.castShadow = box.receiveShadow = true;
+  scene.add(box);
+}
+
+function applyTheme() {
+  scene.background = new THREE.Color(cssVar('--bg'));
+  baseMat.color.set(cssVar('--line'));
+  stadiumTex.image = stadiumImg;   // 2D 版在切換深淺色時會重新烘焙
+  stadiumTex.needsUpdate = true;
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+// ---------- 陀螺模型 ----------
+function bladeGeo(blade, R) {
+  const n = Math.min(blade.prot, 24), s = new THREE.Shape();
+  for (let i = 0; i < 144; i++) {
+    const phi = i / 144 * Math.PI * 2, r = R * bladeRadius(blade.shape, n, phi);
+    i ? s.lineTo(Math.cos(phi) * r, Math.sin(phi) * r) : s.moveTo(Math.cos(phi) * r, Math.sin(phi) * r);
+  }
+  s.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, R * 0.4, 0, Math.PI * 2, true);
+  s.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(s, { depth: BLADE_T, bevelEnabled: true, bevelThickness: 1.2, bevelSize: 1, bevelSegments: 2, curveSegments: 8 });
+  g.rotateX(Math.PI / 2);         // 外型的 y 對應場地 y（+z），擠出方向朝下
+  g.translate(0, BLADE_T, 0);     // 底面放在 0
+  return g;
+}
+
+function ratchetMesh(ratchet, R, rh) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.55, R * 0.55, rh, 32),
+    new THREE.MeshStandardMaterial({ color: ratchet.n === 'M' ? 0x9aa3b0 : 0x454a55, metalness: 0.5, roughness: 0.45 }));
+  g.add(body);
+  const toothMat = new THREE.MeshStandardMaterial({ color: 0xd3d8e0, metalness: 0.3, roughness: 0.5 });
+  const n = +ratchet.n || 0;
+  for (let i = 0; i < n; i++) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(4, rh * 0.9, 5), toothMat);
+    const a = i * Math.PI * 2 / n;
+    t.position.set(Math.cos(a) * R * 0.55, 0, Math.sin(a) * R * 0.55);
+    t.rotation.y = -a;
+    g.add(t);
+  }
+  return g;
+}
+
+function bitMesh(bit, R, bh) {
+  const tip = bit.cat === '平坦軸' ? 6 : bit.cat === '球形軸' ? 3.5 : 0.8;
+  return new THREE.Mesh(new THREE.CylinderGeometry(R * 0.3, tip, bh, 24),
+    new THREE.MeshStandardMaterial({ color: bit.color, roughness: 0.4 }));
+}
+
+// 依目前零件建立整顆陀螺：pos（位置）→ tilt（傾斜）→ spin（自轉）
+function buildTopMesh(p) {
+  const bh = p.bit.h / 10 * PS, rh = p.ratchet.h / 10 * PS;
+  const pos = new THREE.Group(), tilt = new THREE.Group(), spin = new THREE.Group();
+  pos.add(tilt); tilt.add(spin);
+  const bit = bitMesh(p.bit, p.R, bh);
+  bit.position.y = bh / 2;
+  const rat = ratchetMesh(p.ratchet, p.R, rh);
+  rat.position.y = bh + rh / 2;
+  const bladeMat = new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.45, roughness: 0.35, side: THREE.DoubleSide });
+  const blade = new THREE.Mesh(bladeGeo(p.blade, p.R), bladeMat);
+  blade.position.y = bh + rh - 4;
+  blade.scale.z = p.dir;          // 左旋外型鏡像
+  spin.add(bit, rat, blade);
+  pos.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  scene.add(pos);
+  return { key: partsKey(p), pos, tilt, spin, bladeMat, bh, rh };
+}
+const partsKey = p => `${p.blade.id}|${p.ratchet.name}|${p.bit.code}|${p.dir}`;
+
+const tops = new Map();
+const axis = new THREE.Vector3(), GRAY = new THREE.Color(0x8b919c);
+function syncTop(p) {
+  let m = tops.get(p.id);
+  if (!m || m.key !== partsKey(p)) {
+    if (m) scene.remove(m.pos);
+    m = buildTopMesh(p);
+    tops.set(p.id, m);
+  }
+  m.pos.visible = p.dead !== 'burst';
+  const tilt = p.dead ? 0 : Math.min(1, p.tilt), prec = p.angle * 0.13;
+  const dx = Math.cos(prec), dz = Math.sin(prec);
+  const x = p.x + dx * tilt * 8, y = p.y + dz * tilt * 8;
+  m.pos.position.set(x, groundY(x, y), y);
+  // 朝傾倒方向 d 傾斜：繞 (d.z, 0, -d.x) 旋轉；倒下時在決勝演出中逐漸躺平
+  axis.set(dz, 0, -dx).normalize();
+  const lean = Math.min(1, p.tilt) * 0.55, fall = 1 - (1 - p.fallT) ** 3;
+  m.tilt.quaternion.setFromAxisAngle(axis, p.dead === 'spin' ? lean + (1.25 - lean) * fall : tilt * 0.55);
+  m.spin.rotation.y = -p.angle;
+  m.bladeMat.color.set(p.dead ? GRAY : p.color);
+  m.bladeMat.emissive.setScalar(p.flash > 0 ? 0.6 : 0);
+}
+
+// ---------- 移動軌跡 ----------
+const trails = new Map();
+function syncTrail(p) {
+  let t = trails.get(p.id);
+  if (!t) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3), 3));
+    t = new THREE.Line(g, new THREE.LineBasicMaterial({ color: p.color, transparent: true, opacity: 0.5 }));
+    scene.add(t); trails.set(p.id, t);
+  }
+  const a = t.geometry.attributes.position;
+  p.trail.forEach(([x, y], i) => a.setXYZ(i, x, groundY(x, y) + 1.5, y));
+  a.needsUpdate = true;
+  t.geometry.setDrawRange(0, p.trail.length);
+}
+
+// ---------- 爆裂碎片 ----------
+let fragList = null, fragMeshes = [];
+function syncFrags() {
+  if (fragList !== frags) {      // reset() 會換成新陣列 → 清掉舊碎片
+    fragMeshes.forEach(m => scene.remove(m));
+    fragMeshes = []; fragList = frags;
+  }
+  frags.forEach((f, i) => {
+    let m = fragMeshes[i];
+    if (!m) {
+      const p = f.p, bh = p.bit.h / 10 * PS, rh = p.ratchet.h / 10 * PS;
+      m = f.kind === 'blade'
+        ? new THREE.Mesh(bladeGeo(p.blade, p.R), new THREE.MeshStandardMaterial({ color: p.color, metalness: 0.45, roughness: 0.35, side: THREE.DoubleSide }))
+        : f.kind === 'ratchet' ? ratchetMesh(p.ratchet, p.R, rh) : bitMesh(p.bit, p.R, bh);
+      m.rotation.order = 'YXZ';
+      m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      scene.add(m); fragMeshes[i] = m;
+    }
+    m.position.set(f.x, groundY(f.x, f.y) + f.z + 4, f.y);
+    m.rotation.y = -f.rot;
+    m.rotation.x = f.tumble;
+  });
+}
+
+// ---------- 覆蓋層（火花、飄字、橫幅）：把場地座標投影到畫面 ----------
+const v3 = new THREE.Vector3();
+const proj = (x, y) => {
+  v3.set(x, groundY(x, y) + 35, y).project(camera);
+  return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H];
+};
+
+function resize() {
+  const w = viewWrap.clientWidth, h = viewWrap.clientHeight;
+  if (w && h) renderer.setSize(w, h, false);
+}
+new ResizeObserver(resize).observe(viewWrap);
+resize();
+
+// ---------- 鏡頭動畫：點兩下回預設視角、決勝時推近 ----------
+let camAnim = null, cinematic = false, lastState = state, lastT = performance.now();
+function flyTo(pos, target, dur) {
+  camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, t: 0, dur };
+  controls.enabled = false;
+}
+glCanvas.addEventListener('dblclick', () => {
+  if (view !== '3d') { setView('3d'); return; }   // 陀螺視角下點兩下：回到自由視角（updateCamera 會平滑飛回預設視角）
+  flyTo(DEFAULT_POS.clone(), DEFAULT_TARGET.clone(), 0.6);
+  cinematic = false;
+});
+
+// ---------- 陀螺視角：貼地低機位，依迴轉方向置於軸心的右下（右旋）或左下（左旋），看軸心與盤面的接觸 ----------
+const POV_BACK = 44, POV_SIDE = 46, POV_HEIGHT = 5, POV_LOOK = 12, POV_FOV = 62;
+const povLook = new THREE.Vector3(), povFromPos = new THREE.Vector3(), povFromLook = new THREE.Vector3();
+let povFrom = null, povBlend = 1, povFx = 1, povFy = 0;
+function updatePov(dt) {
+  const p = view === 'povA' ? players[0] : players[1], o = players.find(q => q !== p);
+  // 鏡頭朝向：對手；對手已爆裂時朝場地中心。只平滑「方向」，位置緊跟陀螺，軸心才不會跑出畫面
+  let fx = (o.dead === 'burst' ? 0 : o.x) - p.x, fy = (o.dead === 'burst' ? 0 : o.y) - p.y, l = Math.hypot(fx, fy);
+  if (l < 1) { fx = -p.x; fy = -p.y; l = Math.hypot(fx, fy) || 1; }
+  const k = 1 - Math.exp(-dt * 3);
+  povFx += (fx / l - povFx) * k; povFy += (fy / l - povFy) * k;
+  const fl = Math.hypot(povFx, povFy) || 1; fx = povFx / fl; fy = povFy / fl;
+  // 行進方向的右手邊為 (-fy, fx)；右旋放右側、左旋放左側
+  const cx = p.x - fx * POV_BACK - fy * POV_SIDE * p.dir, cy = p.y - fy * POV_BACK + fx * POV_SIDE * p.dir;
+  const lx = p.x + fx * POV_LOOK, ly = p.y + fy * POV_LOOK;
+  const want = new THREE.Vector3(cx, groundY(cx, cy) + POV_HEIGHT, cy);
+  const look = new THREE.Vector3(lx, groundY(lx, ly) + POV_HEIGHT, ly);   // 與軸端同高，盤面在畫面下半、戰刃在上方
+  // 剛切換進來：從原本的鏡頭位置平滑過渡
+  if (povFrom !== view) { povFromPos.copy(camera.position); povFromLook.copy(view === '3d' || !povFrom ? controls.target : povLook); povFrom = view; povBlend = 0; }
+  povBlend = Math.min(1, povBlend + dt / 0.6);
+  const e = 1 - (1 - povBlend) ** 3;
+  camera.position.lerpVectors(povFromPos, want, e);
+  povLook.lerpVectors(povFromLook, look, e);
+  camera.lookAt(povLook);
+}
+
+// ---------- 撞擊直幅特寫：撞擊瞬間從斜側面低角度拍一張，裁成 9:16 卡片 ----------
+const closeCam = new THREE.PerspectiveCamera(50, 1, 1, 3000);
+const closeEl = document.getElementById('closeup'), closeLbl = document.getElementById('closeupLbl');
+const cvClose = document.getElementById('cvClose'), cctx = cvClose.getContext('2d');
+const CLOSEUP_CD = 1.2, CLOSEUP_MIN_VN = 60;   // 最短間隔（秒）、需要的相對速度（px/s）
+let seenImpact = impactSeq, lastCapture = -1e9, burstShot = false;
+
+// 漫畫強調框：四邊向內凹並帶鋸齒抖動、四角向外尖出（每次隨機，像手繪）
+const FRAME_M = 16;   // 框與卡片邊緣的距離（角會往外尖出到這個範圍內）
+function mangaFramePath(w, h) {
+  const m = FRAME_M, path = new Path2D();
+  const corners = [[m, m], [w - m, m], [w - m, h - m], [m, h - m]];
+  const normals = [[0, 1], [-1, 0], [0, -1], [1, 0]];   // 上、右、下、左邊往內的方向
+  corners.forEach(([x0, y0], i) => {
+    const [x1, y1] = corners[(i + 1) % 4], [nx, ny] = normals[i];
+    // 角：沿對角線往外尖出
+    const fx = x0 + Math.sign(x0 - w / 2) * (m - 3) * (0.6 + Math.random() * 0.4);
+    const fy = y0 + Math.sign(y0 - h / 2) * (m - 3) * (0.6 + Math.random() * 0.4);
+    i ? path.lineTo(fx, fy) : path.moveTo(fx, fy);
+    // 邊：中段往內凹，加上一凸一凹的小鋸齒
+    const segs = Math.round(Math.hypot(x1 - x0, y1 - y0) / 16);
+    for (let s = 1; s < segs; s++) {
+      const t = s / segs;
+      const sag = Math.sin(Math.PI * t) * 10 + (s % 2 ? 2.5 : -1.5) * (0.5 + Math.random());
+      path.lineTo(x0 + (x1 - x0) * t + nx * sag, y0 + (y1 - y0) * t + ny * sag);
+    }
+  });
+  path.closePath();
+  return path;
+}
+
+// 速度線（集中線）：只畫在外圈，中間留給撞擊的兩顆陀螺
+function drawSpeedLines(w, h) {
+  const cx = w / 2, cy = h / 2, R = Math.hypot(w, h);
+  for (let i = 0; i < 80; i++) {
+    const a = Math.random() * Math.PI * 2, half = 0.006 + Math.random() * 0.016;
+    const reach = 0.62 + Math.random() * 0.25;   // 內端停在橢圓的 62%–87%
+    cctx.fillStyle = i % 5 ? 'rgba(15,15,22,.72)' : 'rgba(255,255,255,.85)';
+    cctx.beginPath();
+    cctx.moveTo(cx + Math.cos(a - half) * R, cy + Math.sin(a - half) * R);
+    cctx.lineTo(cx + Math.cos(a + half) * R, cy + Math.sin(a + half) * R);
+    cctx.lineTo(cx + Math.cos(a) * w / 2 * reach, cy + Math.sin(a) * h / 2 * reach);
+    cctx.fill();
+  }
+}
+
+// 組合特寫卡：強調框裁切 → 撞擊畫面 → 速度線 → 粗黑外框
+function drawMangaCard(srcX, srcW, srcH) {
+  const w = cvClose.width, h = cvClose.height, frame = mangaFramePath(w, h);
+  cctx.clearRect(0, 0, w, h);
+  cctx.save();
+  cctx.clip(frame);
+  cctx.drawImage(glCanvas, srcX, 0, srcW, srcH, 0, 0, w, h);
+  drawSpeedLines(w, h);
+  cctx.restore();
+  cctx.lineJoin = 'miter'; cctx.miterLimit = 10;
+  cctx.lineWidth = 9; cctx.strokeStyle = '#fff'; cctx.stroke(frame);   // 白色外暈，讓黑框在深色背景也清楚
+  cctx.lineWidth = 5; cctx.strokeStyle = '#111'; cctx.stroke(frame);
+}
+function maybeCloseup(now) {
+  if (state === 'idle') burstShot = false;
+  if (impactSeq === seenImpact || !lastImpact) return false;
+  seenImpact = impactSeq;
+  const imp = lastImpact, isBurst = imp.burst && !burstShot;
+  if (!closeupOn || (!isBurst && (imp.vn < CLOSEUP_MIN_VN || now - lastCapture < CLOSEUP_CD * 1000))) return false;
+  if (isBurst) burstShot = true;
+  lastCapture = now;
+  // 視線與 A→B 連線夾約 56°：兩顆前後錯開，才塞得進直幅畫面
+  const dx = imp.bx - imp.ax, dy = imp.by - imp.ay, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, th = 0.98;
+  const vx = Math.cos(th) * ux - Math.sin(th) * uy, vy = Math.sin(th) * ux + Math.cos(th) * uy;
+  const gh = groundY(imp.x, imp.y);
+  closeCam.position.set(imp.x - vx * 185, gh + 60, imp.y - vy * 185);
+  closeCam.lookAt(imp.x, gh + 14, imp.y);
+  closeCam.aspect = glCanvas.width / glCanvas.height;
+  closeCam.updateProjectionMatrix();
+  railUniforms.uCamXZ.value.set(closeCam.position.x, closeCam.position.z);
+  railUniforms.uFade.value = 1;                 // 特寫鏡頭很低，靠近的牆面一律透明
+  tops.forEach(m => m.bladeMat.emissive.multiplyScalar(0.3));   // 特寫中減弱受擊閃白，保留雙方顏色
+  renderer.render(scene, closeCam);
+  players.forEach(syncTop);                     // 還原閃白
+  const h = glCanvas.height, w = Math.round(h * 9 / 16), x = Math.round((glCanvas.width - w) / 2);
+  drawMangaCard(x, w, h);   // 必須在同一個工作中讀取 WebGL 畫面
+  closeLbl.textContent = imp.burst ? '爆裂！' : '撞擊！';
+  closeEl.classList.remove('show'); void closeEl.offsetWidth; closeEl.classList.add('show');   // 重新觸發動畫
+  return true;
+}
+
+function updateCamera(dt) {
+  if (view !== '3d') { camAnim = null; controls.enabled = false; updatePov(dt); lastState = state; return; }
+  // 從陀螺視角回到自由視角：由目前位置平滑飛回預設視角
+  if (povFrom) { povFrom = null; controls.target.copy(povLook); flyTo(DEFAULT_POS.clone(), DEFAULT_TARGET.clone(), 0.6); cinematic = false; }
+  // 進入決勝演出：推近到敗方位置
+  if (state === 'finishing' && lastState !== 'finishing' && !result.draw) {
+    const l = players.find(p => p !== result.winner);
+    const target = new THREE.Vector3(l.x, groundY(l.x, l.y) + 10, l.y);
+    const pos = target.clone().add(camera.position.clone().sub(controls.target).multiplyScalar(0.65));
+    flyTo(pos, target, 0.9);
+    cinematic = true;
+  }
+  // 下一場開始：若鏡頭被演出推近過，自動回到預設視角
+  if ((state === 'idle' || state === 'running') && cinematic) {
+    flyTo(DEFAULT_POS.clone(), DEFAULT_TARGET.clone(), 0.8);
+    cinematic = false;
+  }
+  lastState = state;
+  if (camAnim) {
+    camAnim.t += dt;
+    const k = Math.min(1, camAnim.t / camAnim.dur), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    camera.position.lerpVectors(camAnim.p0, camAnim.p1, e);
+    controls.target.lerpVectors(camAnim.t0, camAnim.t1, e);
+    if (k >= 1) { camAnim = null; controls.enabled = true; }
+  }
+}
+
+window.View3D = {
+  render() {
+    const now = performance.now();
+    updateCamera(Math.min(0.1, (now - lastT) / 1000));
+    lastT = now;
+    if (stadiumTex.image !== stadiumImg) applyTheme();   // 2D 版重新烘焙過場地（如切換深淺色）就跟著換
+    if (view === '3d') controls.update();
+    const fov = view === '3d' ? 40 : POV_FOV;          // 陀螺視角用較廣的視野
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    players.forEach(p => { syncTop(p); syncTrail(p); });
+    syncFrags();
+    syncTeeth();
+    maybeCloseup(now);
+    updateRailFade();
+    renderer.render(scene, camera);
+    octx.clearRect(0, 0, W, H);
+    drawEffects(octx, proj);
+  },
+};
+applyView();
+</script>
+</body>
+</html>

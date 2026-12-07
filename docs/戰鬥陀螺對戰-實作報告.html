@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>戰鬥陀螺對戰 — 實作報告</title>
+  <style>
+    :root { --bg:#f7f8fa; --card:#fff; --text:#1a1a1a; --muted:#555; --border:#e2e5ea; --code:#f0f2f5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#14171d; --card:#1d2129; --text:#e6e9ef; --muted:#9099ab; --border:#303643; --code:#262b35; }
+    }
+    body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--text);
+           line-height:1.6; max-width:900px; margin:0 auto; padding:24px 16px 64px; }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    h2 { font-size:1.1rem; margin:28px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    h3 { font-size:1rem; margin:18px 0 8px; }
+    p, li { color:var(--muted); }
+    .meta { font-size:.85rem; color:var(--muted); margin-bottom:20px; }
+    .scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; background:var(--card); font-size:.9rem; }
+    th, td { border:1px solid var(--border); padding:7px 9px; text-align:left; vertical-align:top; }
+    td.n { text-align:right; font-variant-numeric:tabular-nums; }
+    code { background:var(--code); padding:1px 5px; border-radius:4px; }
+    a { color:#3b6ef5; }
+  </style>
+</head>
+<body>
+  <h1>戰鬥陀螺對戰 — 實作報告</h1>
+  <div class="meta">2026-10-08 · 檔案：<code>prototype/TopBattle.html</code>（獨立單頁）· 第四版：實際零件 ＋ 左旋 ＋ 傾斜／中心爭奪 ＋ 真 3D</div>
+
+  <h2>概要</h2>
+  <ul>
+    <li>左右面板各自用 <b>上蓋／固鎖／軸心</b> 組出一顆陀螺，再調整發射力（60–100%）。</li>
+    <li>零件改為實際商品資料，取自 <a href="https://beybladehub.app/parts">BeybladeHub 零件圖鑑</a>：上蓋 65 款（含左旋 5 款）、固鎖 36 種、軸心 47 顆。</li>
+    <li>預設對戰：蒼穹龍騎士 2-60C（左旋攻擊）vs 魔導神杖 1-60FB（右旋持久），30 場 16:14。</li>
+    <li>場地維持中心凹陷的橢圓碗，外圍為齒軌牆。地形與場中牆壁的擴充點不變，見下方「場地擴充點」。</li>
+    <li>勝負：旋轉終結 +1 分、爆裂終結 +2 分。倍速、種子重播照舊。</li>
+  </ul>
+
+  <h2>零件資料：取用範圍</h2>
+  <div class="scroll"><table>
+    <tr><th>類別</th><th>收錄</th><th>直接採用的圖鑑資料</th><th>未收錄（原因）</th></tr>
+    <tr><td>上蓋</td><td class="n">65</td><td>名稱、英文名、類型、代碼、重量、迴轉方向、說明</td>
+        <td>CX 多層上蓋（結構不同）、共用既有模具的聯名款、未公布重量者（如光耀龍騎士、天界之環、騎士重盾 2.0）、子彈獅鷲（分身機制）</td></tr>
+    <tr><td>固鎖</td><td class="n">36</td><td>規格（凸點數-高度）、類型、重量等級（6- / 6= / 6+）、Simple 簡化型</td>
+        <td>5-50（未公布重量）</td></tr>
+    <tr><td>軸心</td><td class="n">47</td><td>代號、英文名、類型、分類（平坦／球形／尖銳）、重量等級、齒數、高度</td>
+        <td>固鎖一體型（Op、Tr）、資料不全者（DS、FF、GU、Nr）</td></tr>
+  </table></div>
+  <ul>
+    <li><b>LC（Low Cyclone）</b>：官方未公布重量，以 2.0 g 估算，面板標示「（估）」；高度依官方「比 C 低 1 mm」換算為 11.3 mm。</li>
+    <li><b>重量等級換算</b>：「6-」= 5.7 g、「6=」= 6.0 g、「6+」= 6.3 g。</li>
+    <li><b>上蓋刃數</b>：依圖鑑描述（三枚、六枚、六十枚…），沒寫的是推估值，只影響外觀。</li>
+  </ul>
+
+  <h2>模擬參數推導（非官方數值）</h2>
+  <h3>上蓋 = 類型基礎值 × 重量 × 描述特性</h3>
+  <div class="scroll"><table>
+    <tr><th>類型</th><th>撞擊力</th><th>減衝</th><th>風阻</th><th>外型</th></tr>
+    <tr><td>攻擊</td><td class="n">1.0</td><td class="n">0.2</td><td class="n">1.3</td><td>爪形</td></tr>
+    <tr><td>均衡</td><td class="n">0.7</td><td class="n">0.45</td><td class="n">0.9</td><td>刃形</td></tr>
+    <tr><td>持久</td><td class="n">0.2</td><td class="n">0.4</td><td class="n">0.6</td><td>近圓</td></tr>
+    <tr><td>防守</td><td class="n">0.15</td><td class="n">0.65</td><td class="n">0.8</td><td>盾形</td></tr>
+  </table></div>
+  <ul>
+    <li><b>重量</b>：以 <code>WEIGHT_K</code>（目前 0.5）控制重量影響。撞擊力 × (重量 / 35 g)<sup>0.5×WEIGHT_K</sup>；物理用的等效重量 = 42 + (總重 − 42) × WEIGHT_K，影響擊退與轉速維持。面板顯示的總重仍是實際重量。</li>
+    <li><b>描述特性</b>（取自圖鑑說明的關鍵字）：
+      <ul>
+        <li>Upper：爆裂傷害 ×1.25</li>
+        <li>Smash：擊退 ×1.2</li>
+        <li>連打：撞擊 ×0.85、削轉速 ×1.25</li>
+        <li>橡膠：撞擊 ×1.15、轉速奪取 ×1.3</li>
+        <li>外重心／低風阻：風阻 ×0.85</li>
+        <li>內重心：受擊退 ×0.8</li>
+        <li>小徑：受擊退 ×0.9、外型半徑 −2</li>
+        <li>大徑：外型半徑 +1</li>
+        <li>吸震：受轉速損失 ×0.85</li>
+        <li>化解：受損 ×0.85、受擊退 ×0.9、撞擊 ×0.9</li>
+        <li>削持久：削轉速 ×1.35</li>
+        <li>防低位：受爆裂 ×0.8</li>
+        <li>Free Ring：受轉速損失 ×0.7</li>
+      </ul></li>
+  </ul>
+
+  <h3>固鎖 = 凸點數特性（依圖鑑說明）</h3>
+  <div class="scroll"><table>
+    <tr><th>凸點</th><th>防爆</th><th>特性</th></tr>
+    <tr><td>0</td><td class="n">×1.15</td><td>圓滑外型讓攻擊滑開：受轉速損失 ×0.9</td></tr>
+    <tr><td>1</td><td class="n">×0.85</td><td>攻擊特化：撞擊 ×1.1</td></tr>
+    <tr><td>2</td><td class="n">×1.0</td><td><b>依迴轉方向</b>：左旋撞擊 ×1.12（易撞走對手）、右旋受損 ×0.9（易化解）</td></tr>
+    <tr><td>3</td><td class="n">×1.0</td><td>高撞擊：撞擊 ×1.05</td></tr>
+    <tr><td>4</td><td class="n">×1.1</td><td>易化解：受擊退 ×0.95</td></tr>
+    <tr><td>5／8</td><td class="n">×1.15</td><td>離心力：風阻 ×0.93</td></tr>
+    <tr><td>6</td><td class="n">×1.05</td><td>交互刃提高撞擊：撞擊 ×1.08</td></tr>
+    <tr><td>7</td><td class="n">×1.2</td><td>厚垂直刃：受轉速損失 ×0.92</td></tr>
+    <tr><td>9</td><td class="n">×1.4</td><td>全能高抗爆</td></tr>
+    <tr><td>M</td><td class="n">×1.0</td><td>金屬重量：風阻 ×0.9</td></tr>
+  </table></div>
+  <p>Simple 入門簡化型的防爆再 ×0.85。高度改為「固鎖高度＋軸心高度」：例如 3-60F 是 6.0 + 12.3 = 18.3 mm，UF、UN 等低軸心會降低整體高度。整體較高者每高 1 mm，撞擊力 +20%；但被較低的對手撞到時，爆裂傷害每 mm +30%。</p>
+
+  <h3>軸心 = 分類／類型基礎值 × 描述特性 × 齒數</h3>
+  <div class="scroll"><table>
+    <tr><th>分類／類型</th><th>摩擦</th><th>巡航速度</th><th>轉速衰減</th><th>防震</th><th>衝刺率</th></tr>
+    <tr><td>平坦軸／攻擊</td><td class="n">1.0</td><td class="n">250</td><td class="n">1.2</td><td class="n">0.2</td><td class="n">100%</td></tr>
+    <tr><td>平坦軸／均衡</td><td class="n">0.65</td><td class="n">140</td><td class="n">0.88</td><td class="n">0.45</td><td class="n">60%</td></tr>
+    <tr><td>球形軸／持久</td><td class="n">0.25</td><td class="n">50</td><td class="n">0.55</td><td class="n">0.55</td><td class="n">30%</td></tr>
+    <tr><td>球形軸／均衡</td><td class="n">0.45</td><td class="n">100</td><td class="n">0.72</td><td class="n">0.5</td><td class="n">45%</td></tr>
+    <tr><td>尖銳軸／防守</td><td class="n">0.15</td><td class="n">25</td><td class="n">0.65</td><td class="n">0.85</td><td class="n">15%</td></tr>
+    <tr><td>尖銳軸／均衡</td><td class="n">0.3</td><td class="n">60</td><td class="n">0.72</td><td class="n">0.75</td><td class="n">30%</td></tr>
+  </table></div>
+  <ul>
+    <li><b>描述特性</b>：
+      <ul>
+        <li>橡膠（RA、M）／高抓地（I）：更快但更耗轉速</li>
+        <li>細軸端（J、TK）、自由轉動（FB、GN）、低摩擦（O、LO、G）、金屬軸端（MN）：轉速衰減較低</li>
+        <li>高摩擦（D）、圓盤配重（DB、Y）、筒狀壁（WB、WW）：防震較高</li>
+        <li>易勾 X Line（GF、GR）：衝刺率與衝刺速度提高</li>
+        <li>不規則暴走（Q）：每秒約 1.5 次隨機轉向，由種子決定</li>
+      </ul></li>
+    <li><b>齒數</b>：衝刺速度 × √(齒數 / 12)。十齒（R、LR、W）衝刺較慢，但觸發率 ×1.25，對應「壓抑速度、增加衝刺次數」。</li>
+    <li><b>渦形軸端依迴轉方向</b>：C、LC 左旋時是完整攻擊軸；V 右旋時是完整攻擊軸。方向相反時摩擦減半、速度 ×0.65、衰減 ×0.7，變成「慢而持久」，對應圖鑑描述的「右旋低摩擦高持久」。</li>
+  </ul>
+
+  <h2>左旋陀螺</h2>
+  <ul>
+    <li><b>迴轉方向</b>：由上蓋決定。目前有 5 款左旋：蒼穹龍騎士、隕星龍騎士、雷霆天龍（上撃型／連打型）、暴風龍騎士。</li>
+    <li><b>畫面</b>：逆時針旋轉，上蓋外型左右鏡像，面板標示 ↻ 右旋／↺ 左旋。</li>
+    <li><b>物理鏡像</b>：軌跡偏轉方向、極限衝刺沿齒軌的方向都與右旋相反。</li>
+    <li><b>反向迴轉接觸</b>（左旋 vs 右旋）：
+      <ul>
+        <li>接觸面同向移動，擊退、轉速損失、爆裂傷害都 ×0.75，撞擊較柔和。</li>
+        <li>轉速奪取：每次接觸，雙方轉速差拉近 6%；有橡膠上蓋時 ×1.3。轉速較低的一方會得到轉速，畫面出現綠色「+數字」，面板統計「反向迴轉奪取轉速」。</li>
+      </ul></li>
+    <li><b>公平性驗證</b>：同一組零件只改迴轉方向，勝率 16:14 與 13:17（30 場，兩邊互換），左旋本身沒有結構性優勢。</li>
+  </ul>
+
+  <h2>第三版：發射變數、中心爭奪、傾斜系統、觀賞節奏</h2>
+  <div class="scroll"><table>
+    <tr><th>項目</th><th>做法</th></tr>
+    <tr><td>E. 發射變數</td><td>發射力誤差 ±3% → ±8%（<code>LAUNCH_VAR</code>）；開場隨機傾斜 0–0.2（<code>LAUNCH_TILT</code>）。都由種子決定，重播一致。</td></tr>
+    <tr><td>B. 傾斜（姿勢）系統</td><td>每顆陀螺有傾斜度 0–1，面板顯示「姿勢」。
+      <ul>
+        <li><b>增加</b>：
+          <ul>
+            <li>被撞擊：Smash ×1.3、Upper ×1.2，轉速越低越容易被撞歪。</li>
+            <li>低速停在坡面上：離中心越遠坡度越大，越容易傾斜。</li>
+            <li>轉速比低於 0.3 後持續增加。</li>
+          </ul></li>
+        <li><b>回正</b>：轉速越高、防震越高，回正越快。</li>
+        <li><b>效果</b>：
+          <ul>
+            <li>轉速衰減 ×(1 + 傾斜)。</li>
+            <li>沿傾倒方向滑行：防震高的尖軸幾乎不滑。</li>
+            <li>傾斜到 1 即倒下，算旋轉終結。實測倒下時轉速約 600–1,800 rpm，是「轉速將盡、晃動後倒下」的收尾。</li>
+          </ul></li>
+        <li><b>難易度</b>：(1.5 − 防震) × 零件特性。
+          <ul>
+            <li>軸心「抑制傾斜」：E、W、H、G ×0.75；筒狀壁：WB、WW ×0.75；圓盤配重：DB、Y ×0.85。</li>
+            <li>上蓋：內重心 ×0.8、外重心 ×0.9、吸震 ×0.9。</li>
+          </ul></li>
+        <li><b>畫面</b>：陀螺沿歲差方向晃動並壓扁成橢圓，表現傾斜。</li>
+      </ul></td></tr>
+    <tr><td>A. 中心爭奪</td><td>
+      <ul>
+        <li><b>互相推擠時</b>，推擠力高的一方被推得少。推擠力 = 等效重量 × (1 + 2 × 防震) ÷ 受擊退倍率 × 姿勢。</li>
+        <li><b>佔住中心的意義</b>：中心坡度小、不易傾斜。慢速的尖軸（防守）會穩穩待在中心；球軸（持久）擺盪範圍大，常停在坡上而傾斜耗轉。</li>
+      </ul></td></tr>
+    <tr><td>G. 觀賞節奏</td><td>以原本的 ×4 作為新的 ×1（<code>SPEED_BASE</code> = 4），選項 ×0.5／×0.75／×1／×2／×4。飄字、火花改以真實時間淡出，高倍速下也看得到。</td></tr>
+  </table></div>
+  <p><b>過程中放棄的做法</b>：「貼身推擠時持續磨轉速」。實測雙方真正貼身的時間只佔 0.5%，球軸與尖軸持續移動、一碰就彈開，所以幾乎不會觸發，已移除。改由「離中心越遠越容易傾斜」，加上「防震決定傾斜難易」來體現中心爭奪。</p>
+
+  <h2>平衡驗證（第三版，各 30 個種子，發射力 95%）</h2>
+  <div class="scroll"><table>
+    <tr><th>對戰（A vs B）</th><th>第二版</th><th>第三版</th><th>爆裂／倒下</th><th>中位時間</th></tr>
+    <tr><td>魔導神杖 1-60FB vs 騎士重盾 3-80N</td><td class="n">30:0</td><td class="n"><b>25:5</b></td><td>0／30</td><td class="n">53 秒</td></tr>
+    <tr><td>魔導幻箭 4-80B vs 騎士重盾 3-80N</td><td class="n">—</td><td class="n"><b>15:15</b></td><td>0／30</td><td class="n">52 秒</td></tr>
+    <tr><td>魔導神杖 1-60FB vs 騎士圓甲 9-60H</td><td class="n">30:0</td><td class="n"><b>24:6</b></td><td>0／30</td><td class="n">53 秒</td></tr>
+    <tr><td>魔導神杖 1-60FB vs 護城龍神 5-60O</td><td class="n">24:6</td><td class="n">22:8</td><td>0／30</td><td class="n">47 秒</td></tr>
+    <tr><td>王蛇鞭尾 5-60O vs 魔導神杖 1-60FB</td><td class="n">7:23</td><td class="n">5:25</td><td>0／30</td><td class="n">52 秒</td></tr>
+    <tr><td>蒼穹龍騎士(左) 2-60C vs 魔導神杖 1-60FB（預設）</td><td class="n">16:14</td><td class="n">12:18</td><td>9／21</td><td class="n">32 秒</td></tr>
+    <tr><td>蒼龍神劍 3-60F vs 魔導神杖 1-60FB</td><td class="n">18:12</td><td class="n">16:14</td><td>15／15</td><td class="n">27 秒</td></tr>
+    <tr><td>蒼龍神劍 3-60F vs 騎士重盾 3-80N</td><td class="n">15:15</td><td class="n">10:20</td><td>10／20</td><td class="n">32 秒</td></tr>
+    <tr><td>隕星龍騎士(左) 7-70L vs 魔導神杖 1-60FB</td><td class="n">17:13</td><td class="n">12:18</td><td>7／23</td><td class="n">34 秒</td></tr>
+    <tr><td>蒼龍神劍 3-60F vs 蒼穹龍騎士(左) 2-60C</td><td class="n">3:27</td><td class="n"><b>12:18</b></td><td>3／27</td><td class="n">27 秒</td></tr>
+    <tr><td>鳳凰飛翼 7-60R vs 蒼龍神劍 3-60F</td><td class="n">21:9</td><td class="n">21:9</td><td>3／27</td><td class="n">33 秒</td></tr>
+    <tr><td>惡魔紅鐮 3-60T vs 魔導幻箭 4-80B</td><td class="n">8:22</td><td class="n">5:25</td><td>0／30</td><td class="n">26 秒</td></tr>
+  </table></div>
+  <ul>
+    <li><b>持久 vs 防守</b>：不再一面倒。持久仍略佔優，符合實戰；騎士重盾配 4-80B 的魔導幻箭已打成 15:15。</li>
+    <li><b>攻擊互打</b>：加大發射變數後，3:27 變 12:18。重量較重的一方仍佔優，但不再幾乎必勝。</li>
+    <li><b>決定性</b>：同一種子以 ×0.5、×1、×4 播放，結果完全相同（種子 4242 → B 旋轉終結、33.64 秒）。</li>
+    <li><b>待觀察</b>：平衡型（惡魔紅鐮 T）對持久仍弱，5:25；削持久上蓋（王蛇鞭尾）的優勢尚未體現。可再考慮提案 D（持續磨耗）的其他觸發方式。</li>
+  </ul>
+
+  <h2>第四版：真 3D 畫面（Three.js）</h2>
+  <ul>
+    <li><b>架構</b>：模擬與計算完全不動。3D 只是另一個繪圖層，每幀讀取模擬狀態來畫，所以種子重播與平衡結果不受影響。視角可切換「3D／2D 俯視」，預設 3D。</li>
+    <li><b>載入</b>：Three.js 0.160 透過 jsDelivr CDN 以 ES module 載入。無法連網或載入失敗時會自動維持 2D，頁面仍可使用。</li>
+    <li><b>場地</b>：由 <code>STADIUM.height</code> 直接產生極座標網格（48 圈 × 160 段），高度放大 2 倍以利觀看。表面貼上 2D 版烘焙好的明暗與等高線圖，外圍有齒軌牆與桌面；<code>STADIUM.walls</code> 會畫成牆體。日後改地形、加牆壁，3D 會自動跟著變。</li>
+    <li><b>陀螺</b>：
+      <ul>
+        <li>上蓋：用 2D 的外型函式擠出成立體（含中央孔、倒角），左旋時鏡像。</li>
+        <li>固鎖：圓柱加上與凸點數相同的卡榫；M 系列為金屬色。</li>
+        <li>軸心：錐柱，底端粗細依平坦／球形／尖銳軸區分。</li>
+        <li>高度依實際固鎖與軸心高度（1 mm = 1.2 單位）。</li>
+      </ul></li>
+    <li><b>動作</b>：
+      <ul>
+        <li>依迴轉方向自轉；依傾斜度朝歲差方向傾倒並晃動。</li>
+        <li>倒下時灰階並近乎躺平；被擊中時發亮。</li>
+        <li>爆裂時三層零件彈起、翻面、落地。</li>
+      </ul></li>
+    <li><b>其他</b>：
+      <ul>
+        <li>移動軌跡沿地形起伏繪製。</li>
+        <li>火花、飄字、勝利橫幅畫在覆蓋層，位置由 3D 座標投影到畫面。</li>
+        <li>有即時陰影。</li>
+        <li>鏡頭：拖曳旋轉、滾輪縮放、右鍵平移，限制不能轉到場地下方。</li>
+      </ul></li>
+    <li><b>過程中修正的問題</b>：
+      <ul>
+        <li>桌面圓盤原本放在邊緣高度，蓋住了凹下去的碗面，已移到碗底下方。外牆改為從桌面一路蓋到邊緣上方。</li>
+        <li>碗面一度全黑：頁面載入時深淺色會切換一次，2D 重新烘焙了場地圖，但 3D 貼圖仍指向舊的深色版本。已改為每幀檢查並同步；也關閉了非 2 冪次貼圖的 mipmap，增加相容性。</li>
+        <li>結束時勝方停在「被擊中發亮」狀態；上蓋碎片翻滾到 90° 變成立著。皆已修正。</li>
+      </ul></li>
+  </ul>
+
+  <h2>第五版：決勝演出、點兩下回預設視角</h2>
+  <ul>
+    <li><b>決勝演出</b>：勝負確定的那一步，狀態改為 <code>finishing</code>。結果已定，計算停在決勝時刻；之後的動作都是純視覺，不影響結果與重播。
+      <ul>
+        <li><b>0–1.2 秒</b>：慢動作 0.2 倍，畫面中央浮現「爆裂終結！／旋轉終結！」大字；3D 鏡頭同時推近到敗方位置。</li>
+        <li><b>1.2–1.8 秒</b>：速度漸漸回到正常，大字淡出。</li>
+        <li><b>演出期間的動作</b>：
+          <ul>
+            <li>敗方：約 0.8 秒內逐漸倒下並滑行減速。</li>
+            <li>勝方：滑行與自轉漸慢。</li>
+            <li>爆裂碎片：彈起、翻面、落地。</li>
+            <li>火花與飄字也跟著慢動作。</li>
+          </ul></li>
+        <li><b>3.5 秒</b>：全部完全靜止，才顯示勝利橫幅。</li>
+      </ul></li>
+    <li><b>鏡頭</b>：
+      <ul>
+        <li>3D 畫面點兩下，鏡頭以 0.6 秒平滑回到預設視角。</li>
+        <li>若鏡頭被決勝演出推近過，下一場開始時會自動回到預設視角。</li>
+      </ul></li>
+    <li><b>可調常數</b>：<code>SLOWMO_RATE</code>（0.2）、<code>SLOWMO_TIME</code>（1.2 秒）、<code>RAMP_TIME</code>（0.6 秒）、<code>SETTLE_TIME</code>（3.5 秒）。</li>
+    <li><b>驗證</b>：
+      <ul>
+        <li>種子 7919、4242 的勝負與時間，和加入演出前完全相同。</li>
+        <li>演出期間約 3.5 秒（209 幀）後進入結束狀態，且雙方速度與自轉歸零。</li>
+        <li>2D、3D 皆正常，無主控台錯誤。</li>
+        <li>實際滑鼠雙擊可回到預設視角。</li>
+      </ul></li>
+  </ul>
+
+  <h2>第六版：介面改版（依手繪草圖）</h2>
+  <ul>
+    <li><b>對戰畫面為主</b>：全寬置頂，最大寬度 980 px。原本左右兩側的面板移除，控制改成浮在畫面四角的半透明按鈕列：
+      <ul>
+        <li><b>左上</b>：▶／⏸ 播放鍵，依狀態為開始／暫停／繼續／再來一場；倍速 ×0.5、×0.75、×1、×2、×4。</li>
+        <li><b>上方中間</b>：對戰時間。</li>
+        <li><b>右上</b>：重播（同種子）、⟲ 重置、3D／2D 切換。</li>
+        <li><b>左下</b>：展開／收合下方的「對戰資訊」。</li>
+        <li><b>右下</b>：「對戰紀錄」，目前為空按鈕，待日後實作。</li>
+      </ul></li>
+    <li><b>對戰資訊</b>（畫面下方）：
+      <ul>
+        <li><b>VS 標頭</b>：雙方組合與迴轉方向。</li>
+        <li><b>左右對照列</b>：A 在左、B 在右、項目名稱在中間，數值條從中間往外長。分三組：
+          <ul>
+            <li>即時狀態：轉速、固鎖鎖定度、姿勢。</li>
+            <li>對戰統計：撞擊次數、極限衝刺、削減對手轉速、奪取轉速。</li>
+            <li>零件數值：攻擊力、防禦力、持久、爆裂抵抗、機動、高度、總重。</li>
+          </ul></li>
+        <li><b>雙方零件選擇框</b>：上蓋、固鎖、軸心、發射力，以及零件說明。</li>
+        <li><b>底部</b>：種子輸入、換種子、可收合的「規則說明」。</li>
+      </ul></li>
+    <li><b>手機寬度</b>：右上那組控制移到第二列，時間移到下方中間，避免重疊；雙方零件框改為上下排列。</li>
+    <li><b>驗證</b>：播放鍵在開始、暫停、繼續之間切換正確；對照列數值即時更新；收合按鈕實際點擊可展開與收合；桌面與手機寬度排版正常，無主控台錯誤。</li>
+  </ul>
+
+  <h2>第七版：齒軌（X Line）可視化</h2>
+  <ul>
+    <li><b>問題</b>：極限衝刺的觸發條件是「進入外牆內側的齒軌區」，但畫面上外牆是平滑的，看不出為何突然衝刺。</li>
+    <li><b>齒軌帶</b>：外牆內側畫一圈深色帶，寬度 <code>RAIL_BAND</code> = 27 + <code>RAIL_ZONE</code>（約上蓋半徑＋觸發距離），帶的內緣排 220 個齒（<code>RAIL_TEETH</code>）。軸心中心碰到這排齒，就是可能觸發衝刺的位置。2D 場地圖與 3D 碗面貼圖都會畫出；3D 另外有立體的齒。</li>
+    <li><b>觸發回饋</b>：極限衝刺時，觸發點附近 ±0.22 rad 的齒亮成黃色，0.6 秒內淡出（<code>DASH_FX_SPAN</code>、<code>DASH_FX_TIME</code>）。
+      <ul>
+        <li>3D：在原本的齒上疊一層「不受光照、加法混色」的發光齒。原本只改齒的顏色會被光照壓暗，幾乎看不出來。</li>
+        <li>2D：在齒軌上畫一段黃色弧。</li>
+      </ul></li>
+    <li><b>驗證</b>：純視覺，不影響計算。種子 7919、4242 的勝負與時間與先前相同；2D、3D 皆確認觸發處齒軌發光，無主控台錯誤。</li>
+  </ul>
+
+  <h2>第八版：換陀螺 A／B</h2>
+  <ul>
+    <li>「換種子」旁新增「換陀螺 A」「換陀螺 B」，從全部零件中隨機置換該陀螺的戰刃、固鎖、軸心，選單同步更新，並回到開場狀態。和換種子一樣，對戰中也可以按。</li>
+    <li>隨機挑零件不使用對戰種子；換完後用同一種子重播，結果仍完全一致。</li>
+    <li><b>驗證</b>：
+      <ul>
+        <li>連按 5 次換陀螺 A，每次組合都不同，B 不受影響。</li>
+        <li>對戰中按換陀螺 B 會回到開場，選單與零件一致。</li>
+        <li>換完後同種子跑兩次結果相同。</li>
+        <li>無主控台錯誤。</li>
+      </ul></li>
+  </ul>
+
+  <h2>第九版：外牆自動透明、陀螺視角、撞擊直幅特寫</h2>
+  <ul>
+    <li><b>外牆自動透明</b>：以 shader 逐點計算（<code>railMat.onBeforeCompile</code>）。
+      <ul>
+        <li>只有靠鏡頭那一側的牆變透明（最低約 15% 不透明），遠側維持實心，保留空間感。</li>
+        <li>鏡頭與垂直方向夾角 50° 以內（含預設視角）不透明，72° 以上最透明，中間平滑過渡。</li>
+        <li>陀螺視角與特寫鏡頭都很低，一律套用。</li>
+      </ul></li>
+    <li><b>陀螺視角</b>：視角選單為「3D／A 視角／B 視角／2D」。
+      <ul>
+        <li>貼地低機位（離盤面約 5 單位，低於軸心高度），看得到軸心與盤面的接觸，戰刃在畫面上方。</li>
+        <li>依迴轉方向：右旋置於軸心右下方，左旋置於左下方，面向對手；對手爆裂後改面向場地中心。</li>
+        <li>位置緊跟陀螺，只平滑朝向，軸心不會跑出畫面；切換時 0.6 秒平滑過渡；視野 62°。</li>
+        <li>陀螺視角下點兩下回到自由 3D，並平滑飛回預設視角。</li>
+        <li>可調常數：<code>POV_BACK</code>、<code>POV_SIDE</code>、<code>POV_HEIGHT</code>、<code>POV_LOOK</code>、<code>POV_FOV</code>。</li>
+      </ul></li>
+    <li><b>撞擊直幅特寫</b>（評估結論：可行且成本低，已實作）：
+      <ul>
+        <li><b>觸發</b>：撞擊時相對速度 ≥ 60 px/s（<code>CLOSEUP_MIN_VN</code>）才出現，最多每 1.2 秒一張（<code>CLOSEUP_CD</code>）；造成爆裂的那一下一定會拍，標題顯示「爆裂！」。</li>
+        <li><b>拍法</b>：另一台鏡頭從斜側面低角度拍，視線與兩顆連線夾約 56°，讓兩顆前後錯開才塞得進直幅。只在撞擊那一幀多渲染一次，再從 WebGL 畫面裁出 9:16 畫到卡片上。</li>
+        <li><b>呈現</b>：卡片像漫畫分鏡般從右側彈出，約 1.8 秒後淡出。拍攝時減弱受擊閃白，保留雙方顏色。</li>
+        <li><b>開關</b>：右上「特寫」，預設開；僅 3D 模式運作。</li>
+      </ul></li>
+    <li><b>驗證</b>：
+      <ul>
+        <li>種子 7919、4242 的勝負與時間與先前相同（皆為純視覺）。</li>
+        <li>A／B 視角皆在正確側邊、貼地看到軸心。</li>
+        <li>實際滑鼠拖曳壓低鏡頭，近側牆面透明、可看到陀螺。</li>
+        <li>特寫卡在撞擊時彈出，畫面為兩顆陀螺的低角度特寫。</li>
+        <li>無主控台錯誤。</li>
+      </ul></li>
+  </ul>
+
+  <h2>第十版：特寫卡改為漫畫強調框＋速度線</h2>
+  <ul>
+    <li><b>強調框</b>：依手繪草圖，外框由畫布繪製（<code>mangaFramePath</code>），取代原本的白邊圓角框。
+      <ul>
+        <li>四邊向內凹，帶一凸一凹的小鋸齒；四角沿對角線向外尖出。</li>
+        <li>每張隨機產生，有手繪感。</li>
+        <li>外框為 9 px 白色外暈加 5 px 黑線，深淺背景都清楚；陰影跟著鋸齒外形。</li>
+      </ul></li>
+    <li><b>速度線</b>：集中線樣式（<code>drawSpeedLines</code>），80 條從外往中心收尖的細楔形，每 5 條一條白色。只畫在外圈（內端停在中心橢圓的 62%–87%），中間留給撞擊的兩顆陀螺。</li>
+    <li><b>標題字</b>：加粗並加黑色描邊，像漫畫的擬聲字。卡片寬度 150 → 180 px，手機維持 96 px。</li>
+  </ul>
+
+  <h2>調整過的物理常數</h2>
+  <ul>
+    <li><code>BURST_K</code> 40 → 26：實際零件疊加 Upper、重量等特性後，爆裂太容易發生，幾乎每場 10–15 秒就爆裂。</li>
+    <li><code>WEIGHT_K</code> = 0.5（新增）：降低重量差的影響。調整後鳳凰飛翼 vs 蒼龍神劍 24:6 → 21:9。</li>
+    <li>新增 <code>STEAL_K</code>（0.06）、<code>OPPOSITE_SOFT</code>（0.75）、<code>ERRATIC_RATE</code>（1.5）。</li>
+    <li>第三版新增：<code>SPEED_BASE</code>（4）、<code>LAUNCH_VAR</code>（0.08）、<code>LAUNCH_TILT</code>（0.2）、<code>TILT_HIT</code>（0.15）、<code>SLOPE_TILT</code>（2）、<code>LOWSPIN_TILT</code>（0.5）、<code>TILT_RECOVER</code>（0.2）、<code>TILT_DECAY</code>（1.0）、<code>TILT_DRIFT</code>（120）。</li>
+  </ul>
+
+  <h2>場地擴充點（不變）</h2>
+  <ul>
+    <li><code>STADIUM.height(x, y)</code>：可換成任意地形。</li>
+    <li><code>STADIUM.walls</code>：場中牆壁線段，碰撞與繪製已實作。</li>
+  </ul>
+
+  <h2>未做（可再擴充）</h2>
+  <ul>
+    <li>CX 多層上蓋（主刃＋輔助戰刃＋紋章）、固鎖一體型上蓋／軸心。</li>
+    <li>可變形零件的動態切換，例如天蠍長矛 X Dash 時變形、古屍詛咒依轉速變形；目前以固定特性近似。</li>
+    <li>場外終結／極限終結。</li>
+  </ul>
+
+  <h2>驗證</h2>
+  <ul>
+    <li>新分頁載入無主控台錯誤；零件數量、左旋清單、選單分組（上蓋 4 類型、固鎖 4 類型、軸心 6 組）皆正確。</li>
+    <li>Cyclone 軸心：左旋時巡航 250、摩擦 1.0；右旋時巡航 163、摩擦 0.5、衰減 0.84。</li>
+    <li>完整跑一場蒼龍神劍 vs 蒼穹龍騎士（種子 4242）：雙方旋轉方向相反，反向迴轉奪取飄字與統計出現，B（蒼穹龍騎士）以旋轉終結勝出。</li>
+    <li>畫面截圖確認：蒼龍神劍三爪、蒼穹龍騎士四爪鏡像外型。</li>
+  </ul>
+</body>
+</html>
