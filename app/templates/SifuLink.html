@@ -18,52 +18,64 @@
 </div>
 <div class="sifulink-container" align="center" style="margin-top: 24px;">
 <!-- <h1>魚機私服連結轉跳</h1> -->
-    </br>
     <form class="sifulink-form" action="/generate_url" method="post" target="_blank" rel="noopener noreferrer">
-        <div class="input-group">
-            <label for="client_ip">Client IP:</label>
-            <select name="client_ip" id="client_ip">
-                {% for ip in client_ips %}
-                <option value="{{ ip }}" {% if ip == selected_client_ip %}selected{% endif %}>{{ ip }}</option>
-                {% endfor %}
-            </select>
+        <div class="term-card">
+            <div class="term-body">
+                <div class="term-grid">
+                    <label for="client_ip">Client IP</label>
+                    <select name="client_ip" id="client_ip">
+                        {% for ip in client_ips %}
+                        <option value="{{ ip }}" {% if ip == selected_client_ip %}selected{% endif %}>{{ ip }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="term-status">
+                        <button type="button" id="connCheckBtn" class="term-refresh" title="重新偵測 Client 與 Server 連線">🔄 連線偵測刷新</button>
+                    </span>
+
+                    <label for="client_port">Client Port</label>
+                    <input type="text" id="client_port" name="client_port" value="7456">
+                    <span class="term-status" id="clientLamps"></span>
+					<span class="term-note">* Client Port偵測範圍: 7456 ~ 7460</span>
+
+                    <label for="server_ip">Server IP</label>
+                    <select name="server_ip" id="server_ip">
+                        {% for ip in client_ips %}
+                        <option value="{{ ip }}" {% if ip == selected_server_ip %}selected{% endif %}>{{ ip }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="term-status" id="serverLamps">
+                        <span class="lamp" data-key="login"><i class="dot"></i>登入</span>
+                        <span class="lamp" data-key="table"><i class="dot"></i>配桌</span>
+                        <span class="lamp" data-key="socket"><i class="dot"></i>Socket</span>
+                        <button type="button" id="serverReportBtn" class="term-report" style="display:none" title="將連不上的項目通報到 Telegram">📣 通報</button>
+                    </span>
+                    <span class="term-note">* Socket預設偵測5000 Port，實際運作狀況以配桌給定連線位址為準</span>
+
+                    <label for="game">Game</label>
+                    <select name="game" id="game">
+                        {% for game in games %}
+                        <option value="{{ game.value }}">{{ game.display }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="term-status"></span>
+
+                    <label for="lang">Language</label>
+                    <select name="lang" id="lang">
+                        {% for lang in langs %}
+                        <option value="{{ lang }}">{{ lang }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="term-status"></span>
+
+                    <label for="account">Account</label>
+                    <input type="text" id="account" name="account" required>
+                    <span class="term-status"></span>
+                </div>
+                <input type="submit" value="▶ 請給我網址，為了魚機用途">
+            </div>
         </div>
-        <div class="input-group">
-            <label for="client_port">Client Port:</label>
-            <input type="text" id="client_port" name="client_port" value="7456">
-        </div>
-        <div class="input-group">
-            <label for="server_ip">Server IP:</label>
-            <select name="server_ip" id="server_ip">
-                {% for ip in client_ips %}
-                <option value="{{ ip }}" {% if ip == selected_server_ip %}selected{% endif %}>{{ ip }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="input-group">
-            <label for="game">Game:</label>
-            <select name="game" id="game">
-                {% for game in games %}
-                <option value="{{ game.value }}">{{ game.display }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="input-group">
-            <label for="lang">Language:</label>
-            <select name="lang" id="lang">
-                {% for lang in langs %}
-                <option value="{{ lang }}">{{ lang }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="input-group">
-            <label for="account">Account:</label>
-            <input type="text" id="account" name="account" required>
-        </div>
-        <br>
-        <input type="submit" value="請給我網址，為了魚機用途">
     </form>
-    
+
     <!-- 參數模式管理 -->
     <div class="pattern-manager">
         <div class="pattern-controls">
@@ -219,10 +231,19 @@
               div.className = 'pattern-item';
               div.innerHTML = `
                   <span>${pattern.name}</span>
+                  <button type="button" class="connect-btn" data-index="${index}">▶ 連線</button>
                   <button type="button" class="load-btn" data-index="${index}">🔄 載入</button>
                   <button type="button" class="delete-btn" data-index="${index}">🗑️ 刪除</button>
               `;
               patternList.appendChild(div);
+          });
+
+          // 為每個連線按鈕添加事件監聽器（載入參數後直接送出）
+          document.querySelectorAll('.pattern-item .connect-btn').forEach(btn => {
+              btn.addEventListener('click', function() {
+                  const index = parseInt(this.getAttribute('data-index'));
+                  connectPattern(index);
+              });
           });
 
           // 為每個載入按鈕添加事件監聽器
@@ -242,37 +263,53 @@
           });
       }
 
-      function loadPattern(index) {
+      // 套用模式參數到表單，成功回傳 pattern，失敗回傳 null
+      function applyPattern(index) {
           const patterns = JSON.parse(localStorage.getItem('sifuLinkPatterns') || '[]');
-          if (index >= 0 && index < patterns.length) {
-              const pattern = patterns[index];
-              Object.keys(fields).forEach(fieldName => {
-                  const field = fields[fieldName];
-                  if (field.tagName === 'SELECT') {
-                      const option = Array.from(field.options).find(opt => opt.value === pattern.params[fieldName]);
-                      if (option) {
-                          field.value = option.value;
-                      }
-                  } else {
-                      field.value = pattern.params[fieldName];
-                  }
-              });
-              patternNameInput.value = pattern.name;
-              localStorage.setItem('sifuLink_lastPattern', pattern.name);
-              Swal.fire({
-                  icon: 'success',
-                  title: '成功',
-                  text: `模式 "${pattern.name}" 已載入！`,
-                  confirmButtonColor: '#40c020a3'
-              });
-          } else {
+          if (index < 0 || index >= patterns.length) {
               Swal.fire({
                   icon: 'error',
                   title: '錯誤',
                   text: '無效的模式索引！',
                   confirmButtonColor: '#ff4444a3'
               });
+              return null;
           }
+          const pattern = patterns[index];
+          Object.keys(fields).forEach(fieldName => {
+              const field = fields[fieldName];
+              if (field.tagName === 'SELECT') {
+                  const option = Array.from(field.options).find(opt => opt.value === pattern.params[fieldName]);
+                  if (option) {
+                      field.value = option.value;
+                  }
+              } else {
+                  field.value = pattern.params[fieldName];
+              }
+          });
+          patternNameInput.value = pattern.name;
+          localStorage.setItem('sifuLink_lastPattern', pattern.name);
+          return pattern;
+      }
+
+      function loadPattern(index) {
+          const pattern = applyPattern(index);
+          if (!pattern) return;
+          runConnCheck();
+          Swal.fire({
+              icon: 'success',
+              title: '成功',
+              text: `模式 "${pattern.name}" 已載入！`,
+              confirmButtonColor: '#40c020a3'
+          });
+      }
+
+      // 載入參數後直接送出表單連線，省去先載入再按連線的動作
+      function connectPattern(index) {
+          const pattern = applyPattern(index);
+          if (!pattern) return;
+          runConnCheck();
+          document.querySelector('form.sifulink-form').requestSubmit();
       }
 
       function deletePattern(index) {
@@ -297,6 +334,183 @@
               });
           }
       }
+
+      // 連線偵測功能（燈號顯示）：Client 與 Server 判定分開、各自獨立更新
+      const connCheckBtn = document.getElementById('connCheckBtn');
+      const clientLamps = document.getElementById('clientLamps');
+      // 有開放連線通報的目標（IP 清單的 report 欄位），只有這些才顯示通報按鈕
+      const REPORTABLE_SERVERS = {{ report_ips | default([]) | tojson }};
+      const SERVER_KEYS = ['login', 'table', 'socket'];
+      let clientCheckSeq = 0;
+      let serverCheckSeq = 0;
+
+      function lampHtml(cls, text, title, attrs) {
+          return `<span class="lamp ${cls}"${title ? ` title="${title}"` : ''}${attrs ? ` ${attrs}` : ''}><i class="dot"></i>${text}</span>`;
+      }
+
+      // 抓取 client 預覽頁的 <title>（「Cocos Creator - 專案名」），把燈號補成 port(專案名)
+      // 預覽伺服器有回 Access-Control-Allow-Origin: *，前端可直接跨機器抓
+      function fetchClientTitle(host, port, seq) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 3000);
+          fetch(`http://${host}:${port}/`, { signal: controller.signal })
+              .then(resp => resp.text())
+              .then(html => {
+                  clearTimeout(timer);
+                  if (seq !== clientCheckSeq) return;
+                  // <title> 在原始碼裡跨行，正則抓不到；DOMParser 會自動處理換行與多餘空白
+                  const title = new DOMParser().parseFromString(html, 'text/html').title.trim();
+                  if (!title) return;
+                  const idx = title.indexOf(' - ');
+                  const name = idx >= 0 ? title.slice(idx + 3).trim() : title;
+                  if (!name) return;
+                  const lamp = document.querySelector(`#clientLamps .lamp[data-port="${port}"]`);
+                  if (!lamp) return;
+                  lamp.innerHTML = '<i class="dot"></i>';
+                  lamp.appendChild(document.createTextNode(`${port}(${name})`));
+              })
+              .catch(() => clearTimeout(timer));
+      }
+
+      function setServerLamp(key, state, title) {
+          const el = document.querySelector(`#serverLamps .lamp[data-key="${key}"]`);
+          if (!el) return;
+          el.classList.remove('ok', 'bad', 'pending');
+          if (state) el.classList.add(state);
+          el.title = title || '';
+      }
+
+      function checkApi(payload) {
+          return fetch('/api/sifulink_check', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+          }).then(resp => resp.json().then(data => ({ ok: resp.ok, data })));
+      }
+
+      function runClientCheck() {
+          const seq = ++clientCheckSeq;
+          const clientIp = fields['client_ip'].value;
+          const clientPort = fields['client_port'].value.trim();
+
+          clientLamps.innerHTML = lampHtml('pending', '偵測中');
+
+          checkApi({ client_ip: clientIp, client_port: clientPort })
+          .then(({ ok, data }) => {
+              if (seq !== clientCheckSeq) return; // 已有更新的偵測，忽略舊結果
+              if (!ok) {
+                  clientLamps.innerHTML = lampHtml('bad', data.error || '偵測失敗');
+                  return;
+              }
+              // Client：只列出連得上的 port 燈號；全部連不上就顯示一顆無法連線
+              const okClients = Object.keys(data)
+                  .filter(k => k.startsWith('client_'))
+                  .map(k => data[k])
+                  .filter(r => r.ok)
+                  .sort((a, b) => a.port - b.port);
+              if (okClients.length > 0) {
+                  clientLamps.innerHTML = okClients
+                      .map(r => lampHtml('ok', r.port, `${r.host}:${r.port} · ${r.latency_ms}ms`, `data-port="${r.port}"`))
+                      .join('');
+                  // 開放的 port 有多個時，補上各 port 的專案名稱以利辨識
+                  if (okClients.length > 1) {
+                      okClients.forEach(r => fetchClientTitle(r.host, r.port, seq));
+                  }
+              } else {
+                  clientLamps.innerHTML = lampHtml('bad', '無法連線');
+              }
+          })
+          .catch(() => {
+              if (seq !== clientCheckSeq) return;
+              clientLamps.innerHTML = lampHtml('bad', '偵測失敗');
+          });
+      }
+
+      function runServerCheck() {
+          const seq = ++serverCheckSeq;
+          const serverIp = fields['server_ip'].value;
+
+          SERVER_KEYS.forEach(k => setServerLamp(k, 'pending'));
+
+          checkApi({ server_ip: serverIp })
+          .then(({ ok, data }) => {
+              if (seq !== serverCheckSeq) return; // 已有更新的偵測，忽略舊結果
+              if (!ok) {
+                  SERVER_KEYS.forEach(k => setServerLamp(k, 'bad', data.error || '偵測失敗'));
+                  return;
+              }
+              SERVER_KEYS.forEach(key => {
+                  const r = data[key];
+                  if (!r) return;
+                  setServerLamp(key, r.ok ? 'ok' : 'bad',
+                      r.ok ? `${r.host}:${r.port} · ${r.latency_ms}ms` : `${r.host}:${r.port} 無法連線`);
+              });
+              // 有任一項連不上、且目標有開放通報才顯示通報按鈕
+              const anyBad = SERVER_KEYS.some(key => data[key] && !data[key].ok);
+              const reportable = REPORTABLE_SERVERS.includes(serverIp);
+              serverReportBtn.style.display = (anyBad && reportable) ? '' : 'none';
+          })
+          .catch(() => {
+              if (seq !== serverCheckSeq) return;
+              SERVER_KEYS.forEach(k => setServerLamp(k, 'bad', '偵測失敗'));
+          });
+      }
+
+      function runConnCheck() {
+          runClientCheck();
+          runServerCheck();
+      }
+
+      connCheckBtn.addEventListener('click', runConnCheck);
+
+      // Server 連不上的通報：直接送出（後端會重測一次再發 Telegram，同目標 60 秒內只送一次）
+      const serverReportBtn = document.getElementById('serverReportBtn');
+      serverReportBtn.addEventListener('click', function() {
+          serverReportBtn.disabled = true;
+          serverReportBtn.textContent = '通報中…';
+          fetch('/api/sifulink_report', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ server_ip: fields['server_ip'].value })
+          })
+          .then(resp => resp.json().then(data => ({ ok: resp.ok, data })))
+          .then(({ ok, data }) => {
+              Swal.fire({
+                  icon: ok ? 'success' : 'error',
+                  title: ok ? (data.sent ? '已通報' : '未發送') : '通報失敗',
+                  text: ok ? data.message : (data.error || '通報失敗'),
+                  confirmButtonColor: ok ? '#40c020a3' : '#ff4444a3'
+              });
+          })
+          .catch(() => {
+              Swal.fire({ icon: 'error', title: '通報失敗', text: '無法連到通報服務', confirmButtonColor: '#ff4444a3' });
+          })
+          .finally(() => {
+              serverReportBtn.disabled = false;
+              serverReportBtn.textContent = '📣 通報';
+              runServerCheck(); // 通報後刷新燈號，與後端重測結果保持一致
+          });
+      });
+
+      // IP/Port 變更時自動重新偵測（debounce），只重測變動的那一組
+      let clientCheckTimer = null;
+      function scheduleClientCheck() {
+          clearTimeout(clientCheckTimer);
+          clientCheckTimer = setTimeout(runClientCheck, 600);
+      }
+      let serverCheckTimer = null;
+      function scheduleServerCheck() {
+          clearTimeout(serverCheckTimer);
+          serverCheckTimer = setTimeout(runServerCheck, 600);
+      }
+      fields['client_ip'].addEventListener('change', scheduleClientCheck);
+      // fields['client_port'].addEventListener('input', scheduleClientCheck);
+      fields['server_ip'].addEventListener('change', scheduleServerCheck);
+
+      // 頁面載入時自動偵測一次（等 localStorage 參數載入完成後）
+      window.addEventListener('DOMContentLoaded', function() {
+          setTimeout(runConnCheck, 100);
+      });
 
       // 防禦性：若腳本載入時DOM已可用，立即嘗試更新一次列表
       try { updatePatternList(); } catch (e) { /* ignore */ }
@@ -489,28 +703,196 @@
     .sifulink-container {
         display: flex;
         flex-direction: column;
-        justify-content: center; /* Center horizontally */
-        align-items: center; /* Center vertically */
-        height: 75vh; /* Take up the full viewport height */
+        align-items: center; /* 水平置中 */
+        padding: 20px 16px 40px; /* 不用固定高度垂直置中，避免內容過高時蓋到上方 banner */
+        width: fit-content; /* 寬度貼合內容，讓儲存區能與主卡片同寬 */
+        max-width: 100%;
+        box-sizing: border-box;
+        margin-left: auto;
+        margin-right: auto;
     }
 
-    .sifulink-form .input-group {
+    .sifulink-form {
         display: flex;
-        align-items: baseline; /* Align items along their baseline */
-        margin-bottom: 5px; /* Add space between groups */
-        width: 100%; /* Make input-group fill the form */
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
     }
 
-    .sifulink-form .input-group label {
-        margin-right: 20px; /* Space between label and input/select */
-        white-space: nowrap; /* Prevent label from wrapping */
+    /* 簡易外框卡片 */
+    .term-card {
+        background: rgba(5, 15, 8, 0.90);
+        border: 1px solid #0c5a2b;
+        border-radius: 8px;
+        text-align: left;
     }
 
-    .sifulink-form .input-group input[type="text"],
-    .sifulink-form .input-group select {
-        flex-grow: 1; /* Allow input and select elements to fill available space */
-        padding: 0 5px; /* Padding inside input/select */
-        /* Adjust height, border-radius, and other styling as needed */
+    .term-refresh {
+        white-space: nowrap;
+        background: transparent;
+        border: 1px solid #145c2f;
+        border-radius: 4px;
+        color: #6fdc94;
+        font-family: monospace;
+        font-size: 12px;
+        padding: 2px 10px;
+        cursor: pointer;
+    }
+
+    .term-refresh:hover {
+        border-color: #35d07f;
+        color: #35d07f;
+    }
+
+    .term-refresh:active {
+        transform: scale(0.96);
+    }
+
+    .term-report {
+        white-space: nowrap;
+        background: transparent;
+        border: 1px solid #5c1414;
+        border-radius: 4px;
+        color: #ff8f88;
+        font-family: monospace;
+        font-size: 12px;
+        padding: 2px 10px;
+        cursor: pointer;
+    }
+
+    .term-report:hover {
+        border-color: #ff5f56;
+        color: #ff5f56;
+    }
+
+    .term-report:active {
+        transform: scale(0.96);
+    }
+
+    .term-report:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    .term-body {
+        padding: 18px 20px;
+    }
+
+    .term-grid {
+        display: grid;
+        grid-template-columns: auto 230px minmax(170px, auto);
+        gap: 10px 14px;
+        align-items: center;
+    }
+
+    .term-grid label {
+        text-align: right;
+        color: #6fdc94;
+        font-size: 14px;
+        white-space: nowrap;
+    }
+
+    .term-grid input[type="text"],
+    .term-grid select {
+        width: 100%;
+        background: #04160a;
+        border: 1px solid #145c2f;
+        border-radius: 4px;
+        color: #b6ffd0;
+        font-family: monospace;
+        font-size: 14px;
+        padding: 6px 8px;
+        outline: none;
+        box-sizing: border-box;
+    }
+
+    .term-grid input[type="text"]:focus,
+    .term-grid select:focus {
+        border-color: #35d07f;
+        box-shadow: 0 0 6px rgba(53, 208, 127, 0.5);
+    }
+
+    /* 連線偵測燈號 */
+    .term-status {
+        min-height: 20px;
+    }
+
+    /* Server IP 下方說明小字 */
+    .term-note {
+        grid-column: 2 / -1;
+        margin-top: -6px;
+        font-size: 11.5px;
+        color: #4f8f66;
+        white-space: nowrap;
+    }
+
+    .lamp {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-right: 12px;
+        font-size: 12.5px;
+        color: #9fd8b4;
+        white-space: nowrap;
+    }
+
+    .lamp .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #444;
+        display: inline-block;
+    }
+
+    .lamp.ok .dot {
+        background: #35d07f;
+        box-shadow: 0 0 6px #35d07f;
+    }
+
+    .lamp.bad .dot {
+        background: #ff5f56;
+        box-shadow: 0 0 6px rgba(255, 95, 86, 0.6);
+    }
+
+    .lamp.bad {
+        color: #ff8f88;
+    }
+
+    .lamp.pending .dot {
+        background: #888;
+        animation: lampPulse 1s ease-in-out infinite;
+    }
+
+    /* Client 偵測到多個 port 時逐行顯示 */
+    #clientLamps .lamp {
+        display: flex;
+        margin-right: 0;
+    }
+
+    #clientLamps .lamp + .lamp {
+        margin-top: 4px;
+    }
+
+    @keyframes lampPulse {
+        0%, 100% { opacity: 0.3; }
+        50% { opacity: 1; }
+    }
+
+    /* 窄版：燈號換到欄位下方一列 */
+    @media (max-width: 640px) {
+        .term-grid {
+            grid-template-columns: auto 1fr;
+        }
+
+        .term-status {
+            grid-column: 2;
+            margin-top: -6px;
+            min-height: 0;
+        }
+
+        .term-note {
+            white-space: normal;
+        }
     }
 
     h1 {
@@ -560,21 +942,6 @@
                 color: #0f0;
             }
 
-    .sifulink-form input[type="text"],
-    .sifulink-form select {
-        background-color: #353539;
-        border-radius: 5px;
-        color: #0f0;
-        font-size: 15px;
-        padding-top: 3px;
-        padding-bottom: 3px;
-        margin-top: 5px;
-        margin-bottom: 5px;
-        height: 30px; /* Uniform height */
-        width: 200px; /* Uniform width */
-        padding: 0 5px; /* Padding inside input/select */
-    }
-
     input[type="button"] {
         background-color: #40c020a3;
         border: none;
@@ -586,17 +953,25 @@
     }
 
     input[type="submit"] {
-        background-color: #40c020a3;
-        border: none;
-        border-radius: 5px;
-        color: #000;
+        display: block;
+        margin: 18px auto 2px;
+        padding: 9px 40px;
+        background: transparent;
+        border: 1px solid #35d07f;
+        border-radius: 4px;
+        color: #35d07f;
+        font-family: monospace;
         font-weight: bold;
-        padding: 5px;
-        margin: 5px;
-        font-size: 20px; /* Increase font size */
-        padding: 10px 20px; /* Increase padding to make the button larger */
-        width: auto; /* Auto width for submit button */
-        padding: 10px 20px; /* Larger padding for better click area */
+        font-size: 16px;
+        letter-spacing: 2px;
+        cursor: pointer;
+        transition: all 0.15s;
+    }
+
+    input[type="submit"]:hover {
+        background: #35d07f;
+        color: #02120a;
+        box-shadow: 0 0 14px rgba(53, 208, 127, 0.6);
     }
 
     .clear-btn {
@@ -640,11 +1015,14 @@
 
     /* 新增的參數模式管理樣式 */
     .pattern-manager {
-        margin-top: 20px;
-        padding: 15px;
-        background-color: #222;
+        margin-top: 16px;
+        padding: 15px 20px;
+        background: rgba(5, 15, 8, 0.90);
+        border: 1px solid #0c5a2b;
         border-radius: 8px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+        width: 100%;
+        box-sizing: border-box;
+        text-align: left;
     }
 
     .pattern-controls {
@@ -655,27 +1033,36 @@
 
     .pattern-controls input {
         flex-grow: 1;
-        padding: 8px 10px;
-        border: 1px solid #444;
-        border-radius: 5px;
-        background-color: #333;
-        color: #fff;
+        padding: 6px 8px;
+        border: 1px solid #145c2f;
+        border-radius: 4px;
+        background: #04160a;
+        color: #b6ffd0;
+        font-family: monospace;
         font-size: 14px;
+        outline: none;
+    }
+
+    .pattern-controls input:focus {
+        border-color: #35d07f;
+        box-shadow: 0 0 6px rgba(53, 208, 127, 0.5);
     }
 
     .pattern-controls button {
-        padding: 8px 15px;
-        border: none;
-        border-radius: 5px;
-        background-color: #40c020a3;
-        color: #fff;
-        font-weight: bold;
+        padding: 6px 14px;
+        background: transparent;
+        border: 1px solid #145c2f;
+        border-radius: 4px;
+        color: #6fdc94;
+        font-family: monospace;
+        font-size: 13px;
         cursor: pointer;
-        transition: background-color 0.2s ease;
+        white-space: nowrap;
     }
 
     .pattern-controls button:hover {
-        background-color: #40c020a3;
+        border-color: #35d07f;
+        color: #35d07f;
     }
 
     .pattern-controls button:active {
@@ -685,18 +1072,19 @@
     .pattern-list {
         max-height: 200px;
         overflow-y: auto;
-        border: 1px solid #444;
-        border-radius: 5px;
-        padding: 10px;
-        background-color: #1a1a1a;
+        border: 1px solid #145c2f;
+        border-radius: 4px;
+        padding: 6px 12px;
+        background: rgba(4, 22, 10, 0.6);
     }
 
     .pattern-item {
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 8px;
         padding: 8px 0;
-        border-bottom: 1px dashed #555;
+        border-bottom: 1px dashed #145c2f;
     }
 
     .pattern-item:last-child {
@@ -706,30 +1094,56 @@
     .pattern-item span {
         flex-grow: 1;
         margin-right: 10px;
-        color: #0f0;
+        color: #b6ffd0;
         font-size: 14px;
     }
 
+    .pattern-item .connect-btn,
     .pattern-item .load-btn,
     .pattern-item .delete-btn {
-        padding: 5px 10px;
-        border: none;
-        border-radius: 3px;
-        background-color: #666;
-        color: #fff;
+        padding: 4px 10px;
+        border-radius: 4px;
+        font-family: monospace;
         font-size: 12px;
         cursor: pointer;
-        transition: background-color 0.2s ease;
+        white-space: nowrap;
+        transition: all 0.15s;
+    }
+
+    .pattern-item .connect-btn {
+        background: #35d07f;
+        border: 1px solid #35d07f;
+        color: #02120a;
+        font-weight: bold;
+    }
+
+    .pattern-item .connect-btn:hover {
+        box-shadow: 0 0 10px rgba(53, 208, 127, 0.6);
+    }
+
+    .pattern-item .load-btn {
+        background: transparent;
+        border: 1px solid #145c2f;
+        color: #6fdc94;
     }
 
     .pattern-item .load-btn:hover {
-        background-color: #40c020a3;
+        border-color: #35d07f;
+        color: #35d07f;
+    }
+
+    .pattern-item .delete-btn {
+        background: transparent;
+        border: 1px solid #5c1414;
+        color: #ff8f88;
     }
 
     .pattern-item .delete-btn:hover {
-        background-color: #ff4444a3;
+        border-color: #ff5f56;
+        color: #ff5f56;
     }
 
+    .pattern-item .connect-btn:active,
     .pattern-item .load-btn:active,
     .pattern-item .delete-btn:active {
         transform: scale(0.95);

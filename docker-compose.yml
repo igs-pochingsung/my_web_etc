@@ -9,6 +9,9 @@ services: # services 關鍵字後面列出 web, redis 兩項專案中的服務
     # 讓容器內 host.docker.internal 指到這台主機（Windows / Linux Compose 皆適用）
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # 環境變數設定放在同目錄 .env（不 commit；欄位見 .env.example）
+    env_file:
+      - .env
     command: python OpenWebFlaskApp.py
 #		networks:
 #      - ark # 連結到 network，讓兩個 container 可以互通網路

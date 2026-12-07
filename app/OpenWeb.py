@@ -1,24 +1,26 @@
 import webbrowser
 from Tools.ListChooser import ListChooser
 
+# report: True 的目標才開放 SifuLink 頁的連線通報按鈕
 IP_MAP = {
-    "Client - ICE": "192.168.121.37",
-    "Client - JANE": "192.168.121.192",
-    "Client - LEAVI": "192.168.121.115",
-    "Client - DING": "192.168.121.74",
-    "Client - C JER": "192.168.121.150",
-    "Client - GOUWEI": "192.168.123.121",
-    "Client - PAULO": "192.168.121.108",
-    "Client - KIDD": "192.168.132.71",
-    "Both - STEVELEE": "192.168.121.48",
-    "SERVER - POC": "192.168.121.86",
-    "SERVER - KUO": "192.168.121.139",
-    "SERVER - SIMONWEI": "192.168.132.70",
-    "PAN": "192.168.121.45",
-    "DEV - 50": "192.168.121.50",
-    "DEV - 142": "192.168.121.142",
-    "DEV - 176": "192.168.121.176",
-    "DEV - Cross(macross-dev)": "35.198.231.50",
+    "Client - ICE": {"ip": "192.168.121.37"},
+    "Client - JANE": {"ip": "192.168.121.192"},
+    # "Client - LEAVI": {"ip": "192.168.121.115"},
+    "Client - DING": {"ip": "192.168.121.74"},
+    "Client - C JER": {"ip": "192.168.121.150"},
+    # "Client - GOUWEI": {"ip": "192.168.123.121"},
+    # "Client - PAULO": {"ip": "192.168.121.108"},
+    # "Client - KIDD": {"ip": "192.168.132.71"},
+    "Client - 56": {"ip": "192.168.121.56"},
+    "Both - STEVELEE": {"ip": "192.168.121.48", "report": True},
+    "SERVER - POC": {"ip": "192.168.121.86", "report": True},
+    # "SERVER - KUO": {"ip": "192.168.121.139"},
+    # "SERVER - SIMONWEI": {"ip": "192.168.132.70"},
+    "PAN": {"ip": "192.168.121.45"},
+    "DEV - 50": {"ip": "192.168.121.50", "report": True},
+    "DEV - 142": {"ip": "192.168.121.142", "report": True},
+    "DEV - 176(5.24)": {"ip": "192.168.5.24", "report": True},
+    "DEV - Cross(macross-dev)": {"ip": "35.198.231.50"},
 }
 GAME_LIST = ["ZombieAwaken", "MrFortune", "MoneyTree", "LuckyBuddha", "BlizzardDragon", "AladdinAdventure", "Circus", "OceanParadise"]
 URL = "http://{client_ip}:{client_port}/?devAccount={account}&currency=Coin&site=,http://{server_ip}:8080,,http://{server_ip}:18080,http://{server_ip}:9410&game={game}&InternalMode=true&lang={lang}"
@@ -26,7 +28,7 @@ URL = "http://{client_ip}:{client_port}/?devAccount={account}&currency=Coin&site
 
 def _local_mode():
     sorted_ip_key_list = sorted(IP_MAP.keys())
-    sorted_ip_list = [IP_MAP[key] for key in sorted_ip_key_list]
+    sorted_ip_list = [IP_MAP[key]["ip"] for key in sorted_ip_key_list]
     ipl = ListChooser(sorted_ip_list, sorted_ip_key_list, "Choose CLIENT IP")
     client_ip = ipl.choose()
     client_port = raw_input("Input client port[7457]: ")
@@ -54,7 +56,12 @@ def getIpOption():
 
 
 def getIpFromOption(option):
-    return IP_MAP[option]
+    return IP_MAP[option]["ip"]
+
+
+def getReportIpOptions():
+    """有開放連線通報的目標名稱清單"""
+    return sorted(k for k, v in IP_MAP.items() if v.get("report"))
 
 
 def getUrl(client_ip, client_port, server_ip, account, game, lang):

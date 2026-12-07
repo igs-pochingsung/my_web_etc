@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
+import os
 import webbrowser
-from OpenWeb import getIpOption, getIpFromOption, getUrl
+from OpenWeb import getIpOption, getIpFromOption, getReportIpOptions, getUrl
 import json
 from datetime import datetime
 import traceback
@@ -560,6 +561,7 @@ def index():
     return render_template(
         'SifuLink.html',
         client_ips=client_ips,
+        report_ips=getReportIpOptions(),
         games=ordered_games,
         langs=langs,
         selected_client_ip=selected_client_ip,
@@ -572,6 +574,140 @@ def index():
         db_env=db_env,
         db_presets=["macross-test", "sssapi-test"],
     )
+
+
+@app.route('/api/sifulink_check', methods=['POST'])
+def sifulink_check():
+    """
+    SifuLink 頁面連線偵測：TCP 連線測試 Client(IP:Port) 與 Server(8080/18080/5000)。
+    """
+    import socket as _socket
+
+    data = request.get_json(silent=True) or {}
+    targets = []
+
+    # Client 與 Server 判定分開：帶哪組參數就測哪組
+    if data.get('client_ip'):
+        try:
+            client_ip = getIpFromOption(data.get('client_ip'))
+        except KeyError:
+            return jsonify({"error": "invalid client_ip option"}), 400
+        # Client 固定測 7456~7460，輸入的 port 不在範圍內時額外測
+        client_ports = list(range(7456, 7461))
+        try:
+            input_port = int(data.get('client_port'))
+            if input_port not in client_ports:
+                client_ports.append(input_port)
+        except (TypeError, ValueError):
+            pass
+        targets += [{"key": "client_{}".format(p), "host": client_ip, "port": p} for p in client_ports]
+
+    if data.get('server_ip'):
+        try:
+            server_ip = getIpFromOption(data.get('server_ip'))
+        except KeyError:
+            return jsonify({"error": "invalid server_ip option"}), 400
+        targets += [
+            {"key": "login", "host": server_ip, "port": 8080},
+            {"key": "table", "host": server_ip, "port": 18080},
+            {"key": "socket", "host": server_ip, "port": 5000},
+        ]
+
+    if not targets:
+        return jsonify({"error": "no target"}), 400
+
+    def _check(t):
+        start = time.time()
+        try:
+            conn = _socket.create_connection((t["host"], t["port"]), timeout=1)
+            conn.close()
+            return {"key": t["key"], "host": t["host"], "port": t["port"],
+                    "ok": True, "latency_ms": int((time.time() - start) * 1000)}
+        except Exception as e:
+            return {"key": t["key"], "host": t["host"], "port": t["port"],
+                    "ok": False, "error": str(e)}
+
+    results = {}
+    threads = []
+
+    def _run(t):
+        results[t["key"]] = _check(t)
+
+    for t in targets:
+        th = threading.Thread(target=_run, args=(t,))
+        th.start()
+        threads.append(th)
+    for th in threads:
+        th.join()
+
+    return jsonify(results)
+
+
+# --- SifuLink Server 連線通報（Telegram Bot）---
+# token / chat_id 由環境變數提供（docker-compose environment）；未設定時通報回覆未設定
+_TG_BOT_TOKEN = (os.environ.get("TG_BOT_TOKEN") or "").strip()
+_TG_CHAT_ID = (os.environ.get("TG_CHAT_ID") or "").strip()
+# 同一 server 目標 60 秒內只送一次，避免連點灌爆通知
+_SIFULINK_REPORT_COOLDOWN_SEC = 60
+_SIFULINK_REPORT_SENT = {}
+
+
+@app.route('/api/sifulink_report', methods=['POST'])
+def sifulink_report():
+    """
+    Server 連不上時的通報：後端重測一次 8080/18080/5000，
+    把確實連不上的項目組成訊息發到 Telegram（只發不收，單向 HTTPS POST）。
+    """
+    import socket as _socket
+    from urllib import request as _urlreq
+
+    if not _TG_BOT_TOKEN or not _TG_CHAT_ID:
+        return jsonify({"ok": False, "error": "通報功能未設定（TG_BOT_TOKEN / TG_CHAT_ID）"}), 503
+
+    data = request.get_json(silent=True) or {}
+    option = (data.get('server_ip') or "").strip()
+    try:
+        server_ip = getIpFromOption(option)
+    except KeyError:
+        return jsonify({"ok": False, "error": "invalid server_ip option"}), 400
+    if option not in getReportIpOptions():
+        return jsonify({"ok": False, "error": "此目標未開放通報"}), 403
+
+    now = time.time()
+    last = _SIFULINK_REPORT_SENT.get(option, 0)
+    if now - last < _SIFULINK_REPORT_COOLDOWN_SEC:
+        wait = int(_SIFULINK_REPORT_COOLDOWN_SEC - (now - last)) + 1
+        return jsonify({"ok": False, "error": "此目標剛通報過，請 {} 秒後再試".format(wait)}), 429
+
+    # 發送前後端重測一次，確保通報內容與當下狀況一致（避免送出過期狀態）
+    fails = []
+    for label, port in (("登入", 8080), ("配桌", 18080), ("Socket", 5000)):
+        try:
+            conn = _socket.create_connection((server_ip, port), timeout=1)
+            conn.close()
+        except Exception:
+            fails.append("{}({})".format(label, port))
+
+    if not fails:
+        return jsonify({"ok": True, "sent": False, "message": "重新偵測後三個 port 皆可連線，未發送通報"})
+
+    msg = "🔴 私服 Server 連線通報\n目標: {} ({})\n無法連線: {}\n時間: {}".format(
+        option, server_ip, "、".join(fails), datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+
+    try:
+        payload = json.dumps({"chat_id": _TG_CHAT_ID, "text": msg}).encode("utf-8")
+        req = _urlreq.Request(
+            "https://api.telegram.org/bot{}/sendMessage".format(_TG_BOT_TOKEN),
+            data=payload, headers={"Content-Type": "application/json"})
+        with _urlreq.urlopen(req, timeout=5) as resp:
+            resp.read()
+    except Exception:
+        print("=== sifulink report send failed ===")
+        print(traceback.format_exc())
+        return jsonify({"ok": False, "error": "Telegram 發送失敗，請確認 token/chat_id 與對外網路"}), 502
+
+    _SIFULINK_REPORT_SENT[option] = now
+    return jsonify({"ok": True, "sent": True, "message": "已通報：{}".format("、".join(fails))})
 
 
 @app.route('/generate_url', methods=['POST'])
