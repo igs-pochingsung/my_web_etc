@@ -482,9 +482,9 @@ def api_ip_list():
             {"code": "TycoonLegends",          "name": "富豪傳說",         "type": "魚機"},
             {"code": "PiggyFortunes",          "name": "三隻小豬",         "type": "魚機"},
             {"code": "ChampionShot",           "name": "冠軍射門",         "type": "魚機"},
-            {"code": "Mummy",                  "name": "木乃伊",           "type": "魚機"},
+            {"code": "CleopatraMummy",         "name": "木乃伊",           "type": "魚機"},
             {"code": "SkyKing",                "name": "雷霆戰機",         "type": "類魚"},
-            {"code": "HalloweenParty",         "name": "萬聖派對",         "type": "類魚"},
+            {"code": "ZombieCarnival",         "name": "萬聖派對",         "type": "類魚"},
             {"code": "GhostHunters",           "name": "魔鬼剋星",         "type": "類魚"},
             {"code": "SuperStarHighRoller",    "name": "明星派對高廳館",   "type": "高分"},
             {"code": "CatFishHighRoller",      "name": "功夫喵高廳館",     "type": "高分"},
@@ -524,7 +524,7 @@ def index():
         {"display": "三隻小豬", "value": "PiggyFortunes"}, # 5719
         {"display": "至尊財神", "value": "MrFortuneTree"}, # 5720
         {"display": "冠軍射門", "value": "ChampionShot"}, # 5721
-        {"display": "木乃伊", "value": "Mummy"}, # 5722
+        {"display": "木乃伊", "value": "CleopatraMummy"}, # 5722
         {"display": "冠軍射門 X JK8", "value": "ChampionShotJK8", "kind": "聯名"}, # 5724
         {"display": "冠軍射門 X SyarikatMR", "value": "ChampionShotSyarikatMR", "kind": "聯名"}, # 5725
         {"display": "冠軍射門 X SyarikatCUCI", "value": "ChampionShotSyarikatCUCI", "kind": "聯名"}, # 5726
@@ -538,7 +538,7 @@ def index():
         {"display": "冠軍射門高廳館", "value": "ChampionShotHighRoller", "kind": "高分"}, # 5734
         # -------
         {"display": "雷霆戰機", "value": "SkyKing", "kind": "類魚"}, # 5901
-        {"display": "萬聖派對(射繩)", "value": "HalloweenParty", "kind": "類魚"}, # 5902
+        {"display": "萬聖派對(射繩)", "value": "ZombieCarnival", "kind": "類魚"}, # 5902
         {"display": "雷霆戰機高廳館", "value": "SkyKingHighRoller", "kind": "類魚"}, # 5903
         {"display": "魔鬼剋星", "value": "GhostHunters", "kind": "類魚"}, # 5904
         {"display": "魔鬼剋星高廳館", "value": "GhostHuntersHighRoller", "kind": "類魚"}, # 5905
