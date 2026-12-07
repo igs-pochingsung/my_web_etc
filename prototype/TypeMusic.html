@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打字作曲</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--text:#1d2330;--muted:#6b7385;--line:#dde1e8;
+  --accent:#3b6ef5;--vowel:#e0892b;--warn-bg:#fff4d6;--warn-text:#7a5a00;
+  --white-key:#fff;--white-key-text:#4a5160;--black-key:#222831;--black-key-text:#c9ced8;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#14171d;--panel:#1d2129;--text:#e6e9ef;--muted:#9099ab;--line:#303643;
+    --accent:#6d93ff;--vowel:#f0a24f;--warn-bg:#3a3117;--warn-text:#f1d98a;
+    --white-key:#e9ecf1;--white-key-text:#3a404c;--black-key:#0b0d11;--black-key-text:#aab1bf;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Microsoft JhengHei","PingFang TC",sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+h1{margin:0 0 4px;font-size:22px}
+.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:4px;width:fit-content;max-width:100%}
+.tabs button{border:0;background:transparent;color:var(--text);padding:8px 14px;border-radius:7px;cursor:pointer;font:inherit;font-size:14px}
+.tabs button.on{background:var(--accent);color:#fff}
+.warn{display:none;margin-top:12px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);color:var(--warn-text);font-size:14px}
+.warn.show{display:block}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+.hidden{display:none}
+textarea{width:100%;min-height:90px;resize:vertical;font:16px/1.5 ui-monospace,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
+.row{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin-top:12px;font-size:14px}
+.btn{border:0;background:var(--accent);color:#fff;padding:8px 18px;border-radius:8px;font:inherit;cursor:pointer;min-width:96px}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line);min-width:0;padding:6px 12px}
+label{display:inline-flex;align-items:center;gap:6px}
+input[type=range]{width:140px}
+.desc{color:var(--muted);font-size:13px;margin:12px 0 0;line-height:1.7}
+.desc b{color:var(--text)}
+.roll{display:flex;flex-wrap:wrap;row-gap:10px;margin-top:16px;padding:10px;border:1px solid var(--line);border-radius:8px;min-height:100px}
+.cell{display:flex;flex-direction:column;align-items:center;flex:none}
+.cell .lane{position:relative;width:100%;height:56px;border-bottom:1px dashed var(--line)}
+.cell .dot{position:absolute;left:1px;right:1px;height:6px;border-radius:3px;background:var(--accent)}
+.cell.vowel .dot{background:var(--vowel)}
+.cell .ch{font:15px/20px ui-monospace,Consolas,monospace;margin-top:4px;padding:0 2px;border-radius:4px}
+.cell .nn{font-size:10px;color:var(--muted);height:14px;white-space:nowrap}
+.cell.rest .ch{color:var(--muted)}
+.cell.skip{opacity:.35}
+.cell.on .ch{background:var(--accent);color:#fff}
+.cell.on .dot{box-shadow:0 0 0 2px var(--text)}
+.br{flex-basis:100%;height:0}
+.legend{display:flex;flex-wrap:wrap;gap:4px;margin-top:12px}
+.chip{font-size:12px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;font-family:ui-monospace,Consolas,monospace}
+.chip.vowel{border-color:var(--vowel);color:var(--vowel)}
+.kbwrap{overflow-x:auto;margin-top:14px}
+.kb{position:relative;display:flex;height:190px;min-width:640px;user-select:none;touch-action:none}
+.wk,.bk{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer}
+.wk{flex:1;background:var(--white-key);color:var(--white-key-text);border:1px solid var(--line);border-radius:0 0 6px 6px;padding-bottom:8px;font-size:12px}
+.bk{position:absolute;top:0;height:60%;background:var(--black-key);color:var(--black-key-text);border-radius:0 0 4px 4px;padding-bottom:6px;font-size:11px;z-index:2}
+.wk small{font-size:10px;opacity:.7;margin-top:2px}
+.wk.on,.bk.on{background:var(--accent);color:#fff}
+.oct{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<main>
+  <h1>打字作曲</h1>
+  <p class="sub">把一句話變成一段旋律，或把鍵盤當鋼琴彈。</p>
+
+  <div class="tabs" id="tabs">
+    <button data-mode="orig" class="on">創意・原版</button>
+    <button data-mode="vowel">創意・母音優化</button>
+    <button data-mode="piano">鋼琴（FL Studio）</button>
+  </div>
+
+  <div class="warn" id="ime">偵測到中文輸入法，字母會被攔截。請先切換到英文輸入（通常按 Shift）。</div>
+
+  <section class="panel" id="creative">
+    <textarea id="text" spellcheck="false">How are you? I am fine, thank you.</textarea>
+    <div class="row">
+      <button class="btn" id="play">▶ 播放</button>
+      <label>BPM <input type="range" id="bpm" min="60" max="200" step="5" value="120"> <span id="bpmVal" class="oct">120</span></label>
+      <label><input type="checkbox" id="live" checked> 邊打邊發聲</label>
+    </div>
+    <p class="desc" id="desc"></p>
+    <div class="roll" id="roll"></div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section class="panel hidden" id="piano">
+    <div class="row" style="margin-top:0">
+      <button class="btn ghost" id="octDown">↓</button>
+      <span class="oct" id="octLabel"></span>
+      <button class="btn ghost" id="octUp">↑</button>
+    </div>
+    <div class="kbwrap"><div class="kb" id="kb"></div></div>
+    <p class="desc">
+      <b>Z 列</b>是低八度（<b>S D G H J</b> 是黑鍵），<b>Q 列</b>是高八度（<b>2 3 5 6 7 9 0</b> 是黑鍵）。
+      <b>↑ ↓</b> 移八度，按住 <b>Space</b> 延音。也可以用滑鼠點琴鍵。
+    </p>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+const STEPS = [0, 2, 3, 5, 7, 8, 10];               // A B C D E F G 相對 A 的半音數
+const VOWELS = { u: 52, o: 55, a: 57, e: 64, i: 72 }; // E3 G3 A3 E4 C5，暗 → 亮
+const RISE = [52, 55, 64, 72, 76];                  // 問號上揚的目標（避開主音 A，保持懸而未決）
+const UNIT_PX = 18, LANE = 56;
+
+const DESC = {
+  orig: '<b>原版</b>：A 從 A2 開始，照字母順序往上排，每 7 個字母高一個八度（Z = E6）。每個字母一樣長，標點不發聲。',
+  vowel: '<b>母音優化</b>：母音照亮度由低到高排在和弦音上（u E3、o G3、a A3、e E4、i C5）。子音保留音名，收在 A3–G4。' +
+         '母音 2 格、子音 1 格。<b>.</b> <b>!</b> 收在主音 A3，<b>?</b> 往上揚，<b>,</b> 短休止，大寫加重。'
+};
+
+let mode = 'orig';
+let bpm = 120;
+const unitSec = () => 60 / bpm / 2;   // 1 格 = 1/8 音符
+
+// ---------- Audio ----------
+let ctx, master;
+function audio() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = ctx.createDynamicsCompressor();
+    master = ctx.createGain();
+    master.gain.value = 0.6;
+    master.connect(comp);
+    comp.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+const freq = m => 440 * Math.pow(2, (m - 69) / 12);
+
+function voice(midi, t0, vel, dest, opt = {}) {
+  const f = freq(midi);
+  const g = ctx.createGain(), g2 = ctx.createGain();
+  const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+  o1.type = 'triangle';
+  o2.type = 'sine';
+  g2.gain.value = 0.15;
+  if (opt.glideFrom != null) {
+    const f0 = freq(opt.glideFrom), tg = t0 + Math.min(0.15, (opt.dur || 0.4) * 0.4);
+    o1.frequency.setValueAtTime(f0, t0);
+    o1.frequency.exponentialRampToValueAtTime(f, tg);
+    o2.frequency.setValueAtTime(f0 * 2, t0);
+    o2.frequency.exponentialRampToValueAtTime(f * 2, tg);
+  } else {
+    o1.frequency.value = f;
+    o2.frequency.value = f * 2;
+  }
+  const peak = 0.3 * vel;
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(peak, t0 + 0.01);
+  g.gain.setTargetAtTime(peak * 0.45, t0 + 0.01, 0.12);
+  g.gain.setTargetAtTime(0, t0 + 0.5, 1.6);
+  o1.connect(g);
+  o2.connect(g2);
+  g2.connect(g);
+  g.connect(dest);
+  o1.start(t0);
+  o2.start(t0);
+  const v = {
+    end: Infinity,
+    release(t) {
+      t = Math.max(t, t0 + 0.02);
+      v.end = t;
+      g.gain.cancelScheduledValues(t);
+      g.gain.setTargetAtTime(0, t, 0.04);
+      try { o1.stop(t + 0.4); o2.stop(t + 0.4); } catch (e) {}
+    }
+  };
+  if (opt.dur) v.release(t0 + opt.dur);
+  return v;
+}
+
+// ---------- 字元 → 音符 ----------
+function mapChar(c, md, last) {
+  if (/^[a-z]$/i.test(c)) {
+    const lc = c.toLowerCase(), k = lc.charCodeAt(0) - 97;
+    if (md === 'orig') return { kind: 'note', midi: 45 + 12 * Math.floor(k / 7) + STEPS[k % 7], units: 1, vel: 0.7 };
+    const vel = c !== lc ? 1 : 0.6;
+    if (lc in VOWELS) return { kind: 'note', midi: VOWELS[lc], units: 2, vel, vowel: true };
+    return { kind: 'note', midi: 57 + STEPS[k % 7], units: 1, vel };
+  }
+  if (md === 'vowel') {
+    if (',;:'.includes(c)) return { kind: 'rest', units: 1 };
+    if (c === '.' || c === '!') return { kind: 'note', midi: 57, units: 4, vel: c === '!' ? 1 : 0.6 };
+    if (c === '?') {
+      const target = RISE.find(m => m >= last + 5) ?? last + 5;
+      return { kind: 'note', midi: target, units: 4, vel: 0.7, glideFrom: last };
+    }
+  }
+  return { kind: 'skip', units: 0 };
+}
+
+// 空白 = 至少休 1 格，再補到下一拍（2 格）開頭
+function build(text, md) {
+  const items = [];
+  let u = 0, last = 57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    let it;
+    if (/\s/.test(c)) {
+      const s = u;
+      u = Math.ceil((u + 1) / 2) * 2;
+      it = { kind: 'rest', units: u - s, u0: s, br: c === '\n' };
+    } else {
+      it = mapChar(c, md, last);
+      it.u0 = u;
+      u += it.units;
+      if (it.kind === 'note') last = it.midi;
+    }
+    it.i = i;
+    it.c = c;
+    items.push(it);
+  }
+  return { items, total: u };
+}
+
+// ---------- 創意模式畫面 ----------
+const text = $('#text'), roll = $('#roll'), playBtn = $('#play');
+let cells = [];
+
+function render() {
+  const { items } = build(text.value, mode);
+  const midis = items.filter(x => x.kind === 'note').map(x => x.midi);
+  const lo = Math.min(...midis), hi = Math.max(...midis);
+  roll.innerHTML = '';
+  cells = [];
+  for (const it of items) {
+    const el = document.createElement('div');
+    el.className = 'cell ' + it.kind + (it.vowel ? ' vowel' : '');
+    el.style.width = (it.kind === 'skip' ? 12 : it.units * UNIT_PX) + 'px';
+    const lane = document.createElement('div');
+    lane.className = 'lane';
+    if (it.kind === 'note') {
+      const dot = document.createElement('div');
+      dot.className = 'dot';
+      dot.style.bottom = (hi === lo ? (LANE - 6) / 2 : (it.midi - lo) / (hi - lo) * (LANE - 6)) + 'px';
+      lane.append(dot);
+      el.title = `${it.c} → ${noteName(it.midi)}（${it.units} 格）`;
+    }
+    const ch = document.createElement('div');
+    ch.className = 'ch';
+    ch.textContent = it.c === '\n' ? '↵' : /\s/.test(it.c) ? '␣' : it.c;
+    const nn = document.createElement('div');
+    nn.className = 'nn';
+    nn.textContent = it.kind === 'note' ? noteName(it.midi) : it.kind === 'rest' ? '休' : '';
+    el.append(lane, ch, nn);
+    roll.append(el);
+    cells[it.i] = el;
+    if (it.br) {
+      const br = document.createElement('div');
+      br.className = 'br';
+      roll.append(br);
+    }
+  }
+}
+
+function renderLegend() {
+  const legend = $('#legend');
+  legend.innerHTML = '';
+  for (let k = 0; k < 26; k++) {
+    const c = String.fromCharCode(97 + k), m = mapChar(c, mode, 57);
+    const chip = document.createElement('span');
+    chip.className = 'chip' + (m.vowel ? ' vowel' : '');
+    chip.textContent = `${c} ${noteName(m.midi)}`;
+    legend.append(chip);
+  }
+}
+
+// ---------- 播放 ----------
+let playing = null;
+
+function play() {
+  audio();
+  stop();
+  const { items, total } = build(text.value, mode);
+  const us = unitSec(), t0 = ctx.currentTime + 0.08;
+  const bus = ctx.createGain();
+  bus.connect(master);
+  const ev = [];
+  for (const it of items) {
+    if (it.kind === 'skip') continue;
+    const s = t0 + it.u0 * us, d = it.units * us;
+    if (it.kind === 'note') voice(it.midi, s, it.vel, bus, { dur: d * 0.95, glideFrom: it.glideFrom });
+    ev.push({ i: it.i, s, e: s + d });
+  }
+  playing = { bus, ev, end: t0 + total * us, raf: 0, cur: -1 };
+  playBtn.textContent = '■ 停止';
+  tick();
+}
+
+function tick() {
+  const p = playing;
+  if (!p) return;
+  const now = ctx.currentTime;
+  if (now >= p.end) { stop(false); return; }
+  const hit = p.ev.find(e => now >= e.s && now < e.e);
+  const idx = hit ? hit.i : -1;
+  if (idx !== p.cur) {
+    cells[p.cur]?.classList.remove('on');
+    cells[idx]?.classList.add('on');
+    p.cur = idx;
+  }
+  p.raf = requestAnimationFrame(tick);
+}
+
+function stop(fade = true) {
+  const p = playing;
+  if (!p) return;
+  playing = null;
+  cancelAnimationFrame(p.raf);
+  cells[p.cur]?.classList.remove('on');
+  if (fade) p.bus.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+  setTimeout(() => p.bus.disconnect(), fade ? 300 : 3000);
+  playBtn.textContent = '▶ 播放';
+}
+
+playBtn.onclick = () => (playing ? stop() : play());
+
+// ---------- 邊打邊發聲 ----------
+const ime = $('#ime');
+let liveVoices = [], lastLive = 57;
+
+function cutLive() {
+  const t = ctx.currentTime;
+  liveVoices.filter(v => v.end > t).forEach(v => v.release(t));
+  liveVoices = [];
+}
+
+text.addEventListener('keydown', e => {
+  if (e.isComposing || e.key === 'Process') { ime.classList.add('show'); return; }
+  ime.classList.remove('show');
+  if (!$('#live').checked || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  audio();
+  if (e.key === ' ' || e.key === 'Enter') { cutLive(); return; }
+  if (e.key.length !== 1) return;
+  const m = mapChar(e.key, mode, lastLive);
+  if (m.kind !== 'note') return;
+  liveVoices.push(voice(m.midi, ctx.currentTime, m.vel, master, { dur: m.units * unitSec() * 0.95, glideFrom: m.glideFrom }));
+  if (liveVoices.length > 32) liveVoices.shift();
+  lastLive = m.midi;
+});
+text.addEventListener('input', render);
+
+$('#bpm').oninput = e => {
+  bpm = +e.target.value;
+  $('#bpmVal').textContent = bpm;
+};
+
+// ---------- 鋼琴模式（FL Studio 打字鍵盤） ----------
+const PIANO = {
+  KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11,
+  Comma: 12, KeyL: 13, Period: 14, Semicolon: 15, Slash: 16,
+  KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21,
+  Digit7: 22, KeyU: 23, KeyI: 24, Digit9: 25, KeyO: 26, Digit0: 27, KeyP: 28, BracketLeft: 29, Equal: 30, BracketRight: 31
+};
+const SYMBOL = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[', BracketRight: ']', Equal: '=' };
+const keyLabel = code => SYMBOL[code] || code.replace(/^(Key|Digit)/, '');
+const BLACK = [1, 3, 6, 8, 10];
+const BASE = 48;                       // Z = C3
+let oct = 0, sustain = false, keyEls = [];
+const held = new Map();                // id → { v, off }
+let sustained = [];
+
+function offOf(midi) { return midi - BASE - oct * 12; }
+
+function refreshKey(off) {
+  const on = [...held.values()].some(h => h.off === off) || sustained.some(s => s.off === off);
+  keyEls[off]?.classList.toggle('on', on);
+}
+
+function noteOn(id, off) {
+  if (held.has(id)) return;
+  audio();
+  const midi = BASE + oct * 12 + off;
+  sustained = sustained.filter(s => {
+    if (s.off !== off) return true;
+    s.v.release(ctx.currentTime);
+    return false;
+  });
+  held.set(id, { v: voice(midi, ctx.currentTime, 0.7, master), off });
+  refreshKey(off);
+}
+
+function noteOff(id) {
+  const h = held.get(id);
+  if (!h) return;
+  held.delete(id);
+  if (sustain) sustained.push(h);
+  else h.v.release(ctx.currentTime);
+  refreshKey(h.off);
+}
+
+function releaseAll() {
+  if (ctx) {
+    const t = ctx.currentTime;
+    held.forEach(h => h.v.release(t));
+    sustained.forEach(s => s.v.release(t));
+  }
+  held.clear();
+  sustained = [];
+  keyEls.forEach(el => el.classList.remove('on'));
+}
+
+function renderKb() {
+  const kb = $('#kb');
+  kb.innerHTML = '';
+  keyEls = [];
+  const labels = {};
+  for (const [code, off] of Object.entries(PIANO)) (labels[off] ??= []).push(keyLabel(code));
+  const whites = Object.keys(labels).filter(off => !BLACK.includes(off % 12)).length;
+  const W = 100 / whites;
+  let wi = 0;
+  for (let off = 0; off <= 31; off++) {
+    const black = BLACK.includes(off % 12);
+    const el = document.createElement('div');
+    el.className = black ? 'bk' : 'wk';
+    el.innerHTML = `<b>${labels[off].join(' ')}</b>` + (black ? '' : `<small>${noteName(BASE + oct * 12 + off)}</small>`);
+    if (black) {
+      el.style.left = (wi * W - W * 0.3) + '%';
+      el.style.width = (W * 0.6) + '%';
+    } else {
+      wi++;
+    }
+    const id = 'ptr' + off;
+    el.onpointerdown = e => { e.preventDefault(); noteOn(id, off); };
+    el.onpointerup = el.onpointerleave = el.onpointercancel = () => noteOff(id);
+    kb.append(el);
+    keyEls[off] = el;
+  }
+  $('#octLabel').textContent = `Z = ${noteName(BASE + oct * 12)}，Q = ${noteName(BASE + oct * 12 + 12)}`;
+}
+
+function shiftOct(d) {
+  const n = Math.max(-2, Math.min(2, oct + d));
+  if (n === oct) return;
+  releaseAll();
+  oct = n;
+  renderKb();
+}
+$('#octUp').onclick = e => { e.currentTarget.blur(); shiftOct(1); };
+$('#octDown').onclick = e => { e.currentTarget.blur(); shiftOct(-1); };
+
+document.addEventListener('keydown', e => {
+  if (mode !== 'piano' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Space') { e.preventDefault(); sustain = true; return; }
+  if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+    e.preventDefault();
+    if (!e.repeat) shiftOct(e.code === 'ArrowUp' ? 1 : -1);
+    return;
+  }
+  const off = PIANO[e.code];
+  if (off == null) return;
+  e.preventDefault();
+  if (!e.repeat) noteOn(e.code, off);
+});
+
+document.addEventListener('keyup', e => {
+  if (mode !== 'piano') return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    sustain = false;
+    const t = ctx ? ctx.currentTime : 0;
+    const offs = sustained.map(s => s.off);
+    sustained.forEach(s => s.v.release(t));
+    sustained = [];
+    offs.forEach(refreshKey);
+    return;
+  }
+  if (PIANO[e.code] != null) noteOff(e.code);
+});
+
+window.addEventListener('blur', releaseAll);
+
+// ---------- 模式切換 ----------
+function setMode(m) {
+  stop();
+  releaseAll();
+  mode = m;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('#creative').classList.toggle('hidden', m === 'piano');
+  $('#piano').classList.toggle('hidden', m !== 'piano');
+  ime.classList.remove('show');
+  if (m === 'piano') {
+    renderKb();
+  } else {
+    $('#desc').innerHTML = DESC[m];
+    render();
+    renderLegend();
+  }
+}
+
+document.querySelectorAll('#tabs button').forEach(b => {
+  b.onclick = () => { b.blur(); setMode(b.dataset.mode); };
+});
+
+setMode('orig');
+</script>
+</body>
+</html>
