@@ -188,6 +188,9 @@ _MONGO_MACROSS_PROD_GAMEDB = _getenv("MONGO_URI_MACROSS_PROD_GAMEDB")
 _MONGO_SSSAPI_TEST_FISHDB = _getenv("MONGO_URI_SSSAPI_TEST_FISHDB")
 _MONGO_SSSAPI_TEST_GAMEDB = _getenv("MONGO_URI_SSSAPI_TEST_GAMEDB")
 _MONGO_SSSAPI_TEST_LOGDB = _getenv("MONGO_URI_SSSAPI_TEST_LOGDB")
+_MONGO_SSSAPI_STG_FISHDB = _getenv("MONGO_URI_SSSAPI_STG_FISHDB")
+_MONGO_SSSAPI_STG_GAMEDB = _getenv("MONGO_URI_SSSAPI_STG_GAMEDB")
+_MONGO_SSSAPI_STG_LOGDB = _getenv("MONGO_URI_SSSAPI_STG_LOGDB")
 _MONGO_SSSAPI_PROD_FISHDB = _getenv("MONGO_URI_SSSAPI_PROD_FISHDB")
 _MONGO_SSSAPI_PROD_GAMEDB = _getenv("MONGO_URI_SSSAPI_PROD_GAMEDB")
 _MONGO_SSSAPI_PROD_LOGDB = _getenv("MONGO_URI_SSSAPI_PROD_LOGDB")
@@ -245,6 +248,13 @@ DB_CONN_INFO: dict[str, dict[str, dict[str, Any]]] = {
             "gamedb_db_name": "MainGame",
             **_BQ_NONE,
         },
+        "sssapi-stg": {
+            "fishdb_mongo_uri": _MONGO_SSSAPI_STG_FISHDB,
+            "fishdb_db_name": "Buffer",
+            "gamedb_mongo_uri": _MONGO_SSSAPI_STG_GAMEDB,
+            "gamedb_db_name": "MainGame",
+            **_BQ_NONE,
+        },
         "sssapi-prod": {
             "fishdb_mongo_uri": _MONGO_SSSAPI_PROD_FISHDB,
             "fishdb_db_name": "Buffer",
@@ -270,6 +280,11 @@ DB_CONN_INFO: dict[str, dict[str, dict[str, Any]]] = {
             "fishdb_stage_db_name": "Stage",
             "fishdb_stage_script_db_name": "StageScript",
         },
+        "sssapi-stg": {
+            "fishdb_mongo_uri": _MONGO_SSSAPI_STG_FISHDB,
+            "fishdb_stage_db_name": "Stage",
+            "fishdb_stage_script_db_name": "StageScript",
+        },
         "sssapi-prod": {
             "fishdb_mongo_uri": _MONGO_SSSAPI_PROD_FISHDB,
             "fishdb_stage_db_name": "Stage",
@@ -287,12 +302,14 @@ DB_CONN_INFO: dict[str, dict[str, dict[str, Any]]] = {
     "FishTeeYanAnalyzeWeb": _configured({
         "macross-test": {"mongo_uri": _MONGO_MACROSS_TEST_LOGDB, "mongo_db": "BackendLog"},
         "sssapi-test": {"mongo_uri": _MONGO_SSSAPI_TEST_LOGDB, "mongo_db": "BackendLog"},
+        "sssapi-stg": {"mongo_uri": _MONGO_SSSAPI_STG_LOGDB, "mongo_db": "BackendLog"},
         "sssapi-prod": {"mongo_uri": _MONGO_SSSAPI_PROD_LOGDB, "mongo_db": "BackendLog"},
     }, "mongo_uri"),
     # FishPlayerInOutAnalyzeWeb（玩家流量監測工具；與 FishTeeYanAnalyzeWeb 連線設定分開）
     "FishPlayerInOutAnalyzeWeb": _configured({
         "macross-test": {"logdb_mongo_url": _MONGO_MACROSS_TEST_LOGDB, "logdb_db_name": "BackendLog"},
         "sssapi-test": {"logdb_mongo_url": _MONGO_SSSAPI_TEST_LOGDB, "logdb_db_name": "BackendLog"},
+        "sssapi-stg": {"logdb_mongo_url": _MONGO_SSSAPI_STG_LOGDB, "logdb_db_name": "BackendLog"},
         "sssapi-prod": {"logdb_mongo_url": _MONGO_SSSAPI_PROD_LOGDB, "logdb_db_name": "BackendLog"},
     }, "logdb_mongo_url"),
     # ProdWarning 正式機警告頁連線日誌（寫入主機本機 Mongo，非容器內 localhost）
