@@ -45,7 +45,8 @@ WEB_PORT = int(os.getenv("WEB_PORT", "8799"))
 # 時間輸入的時區偏移（小時）。你的 OS 顯示 UTC+8，預設用 8。
 # 會把「日期+時間」先當成這個時區的時間，再換算成 UTC 去過濾資料（圖表 x 軸仍用 UTC）。
 INPUT_TZ_OFFSET_HOURS = int(os.getenv("INPUT_TZ_OFFSET_HOURS", "8"))
-PLAYTIME_SEARCH_DAYS = int(os.getenv("PLAYTIME_SEARCH_DAYS", "14"))
+PLAYTIME_SEARCH_DAYS = int(os.getenv("PLAYTIME_SEARCH_DAYS", "5"))
+PLAYTIME_SEARCH_DAYS_MAX = int(os.getenv("PLAYTIME_SEARCH_DAYS_MAX", "60"))
 
 _MACROSS = get_db_conn("FishTeeYanAnalyzeWeb", "macross-test")
 DEFAULT_MONGO_URI = str(_MACROSS.get("mongo_uri", "")).strip()
@@ -74,10 +75,11 @@ for _env in list_envs("FishTeeYanAnalyzeWeb"):
     _cfg = get_db_conn("FishTeeYanAnalyzeWeb", _env)
     if not _cfg:
         continue
-    DB_PRESETS[_env] = {
-        "mongo_uri": str(_cfg.get("mongo_uri", "")).strip(),
-        "mongo_db": str(_cfg.get("mongo_db", DEFAULT_MONGO_DB)).strip(),
-    }
+    _uri = str(_cfg.get("mongo_uri") or _cfg.get("logdb_mongo_url") or "").strip()
+    _db = str(_cfg.get("mongo_db") or _cfg.get("logdb_db_name") or DEFAULT_MONGO_DB).strip()
+    if not _uri:
+        continue
+    DB_PRESETS[_env] = {"mongo_uri": _uri, "mongo_db": _db}
 if "macross-test" not in DB_PRESETS:
     DB_PRESETS["macross-test"] = {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
 
@@ -161,6 +163,18 @@ def _to_date_key(date_str: str) -> str:
     # input: YYYY-MM-DD -> YYYYMMDD
     d = datetime.strptime(date_str, "%Y-%m-%d")
     return d.strftime("%Y%m%d")
+
+
+def _parse_playtime_days(raw: Any) -> int:
+    try:
+        n = int(str(raw).strip() if raw is not None else "")
+    except Exception:
+        n = PLAYTIME_SEARCH_DAYS
+    if n < 1:
+        n = 1
+    if n > PLAYTIME_SEARCH_DAYS_MAX:
+        n = PLAYTIME_SEARCH_DAYS_MAX
+    return n
 
 
 def _build_time_range_utc(date_str: str, start_hhmm: str, end_hhmm: str) -> tuple[datetime, datetime]:
@@ -1889,7 +1903,8 @@ def _aggregate_fish_stats_by_game_player(
                 "nicknames": set(),
                 "total_bet": 0.0,
                 "total_win": 0.0,
-                "total_original_bet": 0.0,  # sum(OriginalBet * BetCount)
+                "win_odds_total": 0.0,  # sum(WinAmount / OriginalBet)
+                "bet_units_total": 0.0,  # sum(BetAmount / OriginalBet) = 基礎押注發數（武器倍數已含在 BetAmount）
                 "bet_count": 0,
                 "win_count": 0,
                 "row_count": 0,
@@ -1899,8 +1914,9 @@ def _aggregate_fish_stats_by_game_player(
             agg["nicknames"].add(nick_s)
         agg["total_bet"] += float(ba)
         agg["total_win"] += float(wa)
-        if ob is not None and bc > 0:
-            agg["total_original_bet"] += float(ob) * float(bc)
+        if ob is not None and ob > 0:
+            agg["win_odds_total"] += float(wa) / float(ob)
+            agg["bet_units_total"] += float(ba) / float(ob)
         agg["bet_count"] += bc
         agg["win_count"] += wc
         agg["row_count"] += 1
@@ -1912,8 +1928,9 @@ def _aggregate_fish_stats_by_game_player(
         net = tw - tb
         rtp = (tw / tb) if tb > 0 else None
         rtp_pct = (rtp * 100.0) if rtp is not None else None
-        tob = float(agg["total_original_bet"] or 0.0)
-        srtp = (tw / tob) if tob > 0 else None
+        wo = float(agg["win_odds_total"] or 0.0)
+        bu = float(agg["bet_units_total"] or 0.0)
+        srtp = (wo / bu) if bu > 0 else None
         srtp_pct = (srtp * 100.0) if srtp is not None else None
         nick_display = ", ".join(sorted(agg["nicknames"])) if agg["nicknames"] else "-"
         game = str(agg["game"])
@@ -1928,7 +1945,8 @@ def _aggregate_fish_stats_by_game_player(
                 "total_bet": tb,
                 "total_win": tw,
                 "net": net,
-                "total_original_bet": tob,
+                "win_odds_total": wo,
+                "bet_units_total": bu,
                 "bet_count": int(agg["bet_count"]),
                 "win_count": int(agg["win_count"]),
                 "row_count": int(agg["row_count"]),
@@ -1949,20 +1967,21 @@ def _aggregate_fish_stats_by_game_player(
 
 def _stats_overall(rows: list[dict[str, Any]], ignored_keys: set[str]) -> dict[str, Any]:
     tb = tw = 0.0
-    tob = 0.0
+    wo = bu = 0.0
     bc = wc = rc = 0
     for r in rows:
         if r.get("row_key") in ignored_keys:
             continue
         tb += float(r.get("total_bet") or 0.0)
         tw += float(r.get("total_win") or 0.0)
-        tob += float(r.get("total_original_bet") or 0.0)
+        wo += float(r.get("win_odds_total") or 0.0)
+        bu += float(r.get("bet_units_total") or 0.0)
         bc += int(r.get("bet_count") or 0)
         wc += int(r.get("win_count") or 0)
         rc += int(r.get("row_count") or 0)
     net = tw - tb
     rtp = (tw / tb) if tb > 0 else None
-    srtp = (tw / tob) if tob > 0 else None
+    srtp = (wo / bu) if bu > 0 else None
     win_rate = (wc / bc) if bc > 0 else None
     return {
         "total_bet": tb,
@@ -1981,17 +2000,58 @@ def _stats_overall(rows: list[dict[str, Any]], ignored_keys: set[str]) -> dict[s
     }
 
 
-def _handle_play_fish_analyze():
-    db_env = (request.args.get("db_env", "macross-test") or "macross-test").strip()
-    preset = DB_PRESETS.get(db_env) or DB_PRESETS["macross-test"]
+def _stats_from_raw_rows(raw_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """詳細分析用：把單一玩家的 DetailBetWinFishRaw rows 彙總成與統計分頁同口徑的整體統計。"""
+    tb = tw = wo = bu = 0.0
+    bc = wc = 0
+    for r in raw_rows:
+        ba = float(r.get("bet_amount") or 0.0)
+        wa = float(r.get("win_amount") or 0.0)
+        tb += ba
+        tw += wa
+        ob = r.get("original_bet")
+        if ob is not None and float(ob) > 0:
+            wo += wa / float(ob)
+            bu += ba / float(ob)
+        bc += int(r.get("bet_count") or 0)
+        wc += int(r.get("win_count") or 0)
+    row = {
+        "row_key": "detail",
+        "total_bet": tb,
+        "total_win": tw,
+        "win_odds_total": wo,
+        "bet_units_total": bu,
+        "bet_count": bc,
+        "win_count": wc,
+        "row_count": len(raw_rows),
+    }
+    return _stats_overall([row], set())
+
+
+def _handle_play_fish_analyze(
+    db_env_override=None,
+    show_env_select_override=None,
+    brand_title_override=None,
+    brand_url_override=None,
+    active_route_override=None,
+):
+    db_env = (db_env_override or (request.args.get("db_env", "macross-test") or "macross-test")).strip()
+    preset = DB_PRESETS.get(db_env) or DB_PRESETS.get("macross-test") or {"mongo_uri": DEFAULT_MONGO_URI, "mongo_db": DEFAULT_MONGO_DB}
     mongo_uri = preset["mongo_uri"]
     mongo_db = preset["mongo_db"]
+
+    brand_title = brand_title_override or "Fish 玩家遊玩狀況分析"
+    brand_url = brand_url_override or "/PlayFishAnalyze"
+    active_route = active_route_override or "play_fish_analyze"
+    show_env_select = True if show_env_select_override is None else bool(show_env_select_override)
+    db_presets = [e for e in DB_PRESETS.keys() if not e.endswith("-prod")]
     date = request.args.get("date", datetime.now().strftime("%Y-%m-%d"))
     player = request.args.get("player", "")
     start_time = request.args.get("start_time", "00:00")
     end_time = request.args.get("end_time", "23:59")
     active_tab = request.args.get("tab", "playtime")
     defer = request.args.get("defer", "0") in ("1", "true", "True", "yes", "Y")
+    playtime_days = _parse_playtime_days(request.args.get("playtime_days", PLAYTIME_SEARCH_DAYS))
 
     asset_mode = DEFAULT_ASSET_MODE
     big_win = request.args.get("big_win", str(DEFAULT_BIG_WIN_THRESHOLD))
@@ -2030,7 +2090,7 @@ def _handle_play_fish_analyze():
                 # 往回搜尋近 N 天
                 today_local = datetime.now(timezone(timedelta(hours=INPUT_TZ_OFFSET_HOURS))).date()
                 q_player = player.strip()
-                for d_off in range(0, max(1, PLAYTIME_SEARCH_DAYS)):
+                for d_off in range(0, max(1, playtime_days)):
                     d_local = today_local - timedelta(days=d_off)
                     date_str = d_local.strftime("%Y-%m-%d")
                     date_key = _to_date_key(date_str)
@@ -2088,10 +2148,11 @@ def _handle_play_fish_analyze():
 
         return render_template(
             TEMPLATE_NAME,
-            brand_title="Fish 玩家遊玩狀況分析",
-            brand_url="/PlayFishAnalyze",
-            active_route="play_fish_analyze",
-            show_env_select=True,
+            brand_title=brand_title,
+            brand_url=brand_url,
+            active_route=active_route,
+            show_env_select=show_env_select,
+            db_presets=db_presets,
             active_tab="playtime",
             qs=qs,
             date=date,
@@ -2105,7 +2166,7 @@ def _handle_play_fish_analyze():
             charts=[],
             meta="",
             inout_rows=inout_rows,
-            playtime_days=PLAYTIME_SEARCH_DAYS,
+            playtime_days=playtime_days,
             db_env=db_env,
             stats_rows=[],
             stats_overall=None,
@@ -2150,10 +2211,11 @@ def _handle_play_fish_analyze():
 
         return render_template(
             TEMPLATE_NAME,
-            brand_title="Fish 玩家遊玩狀況分析",
-            brand_url="/PlayFishAnalyze",
-            active_route="play_fish_analyze",
-            show_env_select=True,
+            brand_title=brand_title,
+            brand_url=brand_url,
+            active_route=active_route,
+            show_env_select=show_env_select,
+            db_presets=db_presets,
             active_tab="stats",
             qs=qs,
             date=date,
@@ -2167,7 +2229,7 @@ def _handle_play_fish_analyze():
             charts=[],
             meta=meta,
             inout_rows=[],
-            playtime_days=PLAYTIME_SEARCH_DAYS,
+            playtime_days=playtime_days,
             db_env=db_env,
             stats_rows=stats_rows,
             stats_overall=stats_overall,
@@ -2197,10 +2259,11 @@ def _handle_play_fish_analyze():
                 meta = (cached.get("meta", "") or "") + " | cache=HIT"
                 return render_template(
                     TEMPLATE_NAME,
-                    brand_title="Fish 玩家遊玩狀況分析",
-                    brand_url="/PlayFishAnalyze",
-                    active_route="play_fish_analyze",
-                    show_env_select=True,
+                    brand_title=brand_title,
+                    brand_url=brand_url,
+                    active_route=active_route,
+                    show_env_select=show_env_select,
+                    db_presets=db_presets,
                     active_tab="detail",
                     qs=qs,
                     date=date,
@@ -2214,7 +2277,7 @@ def _handle_play_fish_analyze():
                     charts=charts,
                     meta=meta,
                     inout_rows=[],
-                    playtime_days=PLAYTIME_SEARCH_DAYS,
+                    playtime_days=playtime_days,
                     db_env=db_env,
                     stats_rows=[],
                     stats_overall=None,
@@ -2229,10 +2292,11 @@ def _handle_play_fish_analyze():
             warning = "日期格式錯誤，請用 YYYY-MM-DD"
             return render_template(
                 TEMPLATE_NAME,
-                brand_title="Fish 玩家遊玩狀況分析",
-                brand_url="/PlayFishAnalyze",
-                active_route="play_fish_analyze",
-                show_env_select=True,
+                brand_title=brand_title,
+                brand_url=brand_url,
+                active_route=active_route,
+                show_env_select=show_env_select,
+                db_presets=db_presets,
                 active_tab="detail",
                 qs=qs,
                 date=date,
@@ -2246,7 +2310,7 @@ def _handle_play_fish_analyze():
                 charts=[],
                 meta="",
                 inout_rows=[],
-                playtime_days=PLAYTIME_SEARCH_DAYS,
+                playtime_days=playtime_days,
                 db_env=db_env,
                 stats_rows=[],
                 stats_overall=None,
@@ -2324,6 +2388,7 @@ def _handle_play_fish_analyze():
                 charts.append(
                     {
                         "title": title,
+                        "stats": _stats_from_raw_rows(raw_rows),
                         "summary": summary_html,
                         "div": fig.to_html(full_html=False, include_plotlyjs="cdn"),
                     }
@@ -2357,10 +2422,11 @@ def _handle_play_fish_analyze():
 
     return render_template(
         TEMPLATE_NAME,
-        brand_title="Fish 玩家遊玩狀況分析",
-        brand_url="/PlayFishAnalyze",
-        active_route="play_fish_analyze",
-        show_env_select=True,
+        brand_title=brand_title,
+        brand_url=brand_url,
+        active_route=active_route,
+        show_env_select=show_env_select,
+        db_presets=db_presets,
         active_tab="detail",
         qs=qs,
         date=date,
@@ -2374,7 +2440,7 @@ def _handle_play_fish_analyze():
         charts=charts,
         meta=meta + (" | cache=BYPASS" if refresh else " | cache=MISS"),
         inout_rows=[],
-        playtime_days=PLAYTIME_SEARCH_DAYS,
+        playtime_days=playtime_days,
         db_env=db_env,
         stats_rows=[],
         stats_overall=None,
@@ -2393,8 +2459,10 @@ def init_play_fish_analyze_routes(flask_app: Flask) -> None:
     """
     global _MONGO_DBS  # noqa: PLW0603
     if not _MONGO_DBS:
-        # 服務啟動時就建立兩個 MongoDB handle（符合你要的「運作起來就都準備好」）
+        # 服務啟動時預連測試環境；正式環境（*-prod）不在啟動時連線
         for env, preset in DB_PRESETS.items():
+            if env.endswith("-prod"):
+                continue
             try:
                 _MONGO_DBS[env] = _build_mongo(preset["mongo_uri"], preset["mongo_db"])
             except Exception as e:
@@ -2407,6 +2475,16 @@ def init_play_fish_analyze_routes(flask_app: Flask) -> None:
     @flask_app.route("/PlayFishAnalyze/", methods=["GET"], endpoint="play_fish_analyze_slash")
     def play_fish_analyze_slash():  # noqa: F811
         return _handle_play_fish_analyze()
+
+    @flask_app.route("/PlayFishAnalyzeSssapiProd", methods=["GET"], endpoint="play_fish_analyze_sssapi_prod")
+    def play_fish_analyze_sssapi_prod():  # noqa: F811
+        return _handle_play_fish_analyze(
+            db_env_override="sssapi-prod",
+            show_env_select_override=False,
+            brand_title_override="[Sssapi正式環境]Fish 玩家遊玩狀況分析",
+            brand_url_override="/PlayFishAnalyzeSssapiProd",
+            active_route_override="play_fish_analyze_sssapi_prod",
+        )
 
 
 if __name__ == "__main__":

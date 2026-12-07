@@ -1,3 +1,19 @@
+{% macro stats_block(s, header) -%}
+                  <div class="card mt-3 border-primary">
+                    <div class="card-header bg-primary-subtle fw-semibold">{{ header }}</div>
+                    <div class="card-body row g-2 small">
+                      <div class="col-6 col-md-3"><span class="text-secondary">TotalBet</span><div class="mono fw-semibold">{{ '%.4f'|format(s.total_bet) }}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">TotalWin</span><div class="mono fw-semibold">{{ '%.4f'|format(s.total_win) }}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">淨值</span><div class="mono fw-semibold">{{ '%.4f'|format(s.net) }}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">RTP%</span><div class="mono fw-semibold">{% if s.rtp_pct is not none %}{{ '%.2f'|format(s.rtp_pct) }}{% else %}-{% endif %}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">BetCount</span><div class="mono fw-semibold">{{ s.bet_count }}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">WinCount</span><div class="mono fw-semibold">{{ s.win_count }}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">Hit%</span><div class="mono fw-semibold">{% if s.hit_pct is not none %}{{ '%.2f'|format(s.hit_pct) }}{% else %}-{% endif %}</div></div>
+                      <div class="col-6 col-md-3"><span class="text-secondary">SRTP%</span><div class="mono fw-semibold">{% if s.srtp_pct is not none %}{{ '%.2f'|format(s.srtp_pct) }}{% else %}-{% endif %}</div></div>
+                      <div class="col-12"><span class="text-secondary">Detail raw 筆數加總</span><div class="mono fw-semibold">{{ s.row_count }}</div></div>
+                    </div>
+                  </div>
+{%- endmacro %}
 <!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -42,20 +58,20 @@
             <ul class="nav nav-tabs mb-3">
               <li class="nav-item">
                 <a class="nav-link {% if active_tab == 'playtime' %}active{% endif %}"
-                   href="{{ url_for('play_fish_analyze') }}?tab=playtime{% if qs %}&{{ qs }}{% endif %}">遊玩時間查詢(by玩家)</a>
+                   href="{{ brand_url or url_for('play_fish_analyze') }}?tab=playtime{% if qs %}&{{ qs }}{% endif %}">遊玩時間查詢(by玩家)</a>
               </li>
               <li class="nav-item">
                 <a class="nav-link {% if active_tab == 'detail' %}active{% endif %}"
-                   href="{{ url_for('play_fish_analyze') }}?tab=detail{% if qs %}&{{ qs }}{% endif %}">詳細分析</a>
+                   href="{{ brand_url or url_for('play_fish_analyze') }}?tab=detail{% if qs %}&{{ qs }}{% endif %}">詳細分析</a>
               </li>
               <li class="nav-item">
                 <a class="nav-link {% if active_tab == 'stats' %}active{% endif %}"
-                   href="{{ url_for('play_fish_analyze') }}?tab=stats{% if qs %}&{{ qs }}{% endif %}">統計</a>
+                   href="{{ brand_url or url_for('play_fish_analyze') }}?tab=stats{% if qs %}&{{ qs }}{% endif %}">統計</a>
               </li>
             </ul>
 
             {% if active_tab == 'playtime' %}
-              <form id="inoutForm" method="get" action="{{ url_for('play_fish_analyze') }}" class="row g-3 align-items-end">
+              <form id="inoutForm" method="get" action="{{ brand_url or url_for('play_fish_analyze') }}" class="row g-3 align-items-end">
                 <input type="hidden" name="tab" value="playtime" />
                 <input type="hidden" name="db_env" value="{{ db_env }}" />
                 <div class="col-12 col-md-6">
@@ -63,9 +79,10 @@
                   <input name="player" class="form-control" value="{{ player }}" placeholder="ArkID / UID / NickName / MerchantUserAccount" />
                 </div>
                 <div class="col-12 col-md-3">
-                  <div class="small text-secondary">
-                    會搜尋近 {{ playtime_days }} 天的 InOut 紀錄
-                  </div>
+                  <label class="form-label">搜尋近幾天</label>
+                  <input name="playtime_days" type="number" class="form-control" value="{{ playtime_days }}"
+                         min="1" max="60" step="1" />
+                  <div class="form-text">InOut 紀錄（含今天），預設 5 天</div>
                 </div>
                 <div class="col-12 col-md-3 d-grid">
                   <button type="submit" class="btn btn-primary">查詢</button>
@@ -95,7 +112,7 @@
                           <td class="mono">{{ r.end_local }}</td>
                           <td>
                             <a class="btn btn-sm btn-outline-secondary"
-                               href="{{ url_for('play_fish_analyze') }}?tab=detail&defer=1&auto=1&db_env={{ db_env }}&date={{ r.date }}&player={{ r.player_for_analysis }}&start_time={{ r.start_rounded }}&end_time={{ r.end_rounded }}&big_win={{ big_win }}&big_mult={{ big_mult }}&special_fish={{ special_fish }}">
+                               href="{{ brand_url or url_for('play_fish_analyze') }}?tab=detail&defer=1&auto=1&db_env={{ db_env }}&date={{ r.date }}&player={{ r.player_for_analysis }}&start_time={{ r.start_rounded }}&end_time={{ r.end_rounded }}&big_win={{ big_win }}&big_mult={{ big_mult }}&special_fish={{ special_fish }}">
                               分析
                             </a>
                           </td>
@@ -112,7 +129,7 @@
                 {% endif %}
               {% endif %}
             {% elif active_tab == 'stats' %}
-              <form id="statsForm" method="get" action="{{ url_for('play_fish_analyze') }}" class="row g-3">
+              <form id="statsForm" method="get" action="{{ brand_url or url_for('play_fish_analyze') }}" class="row g-3">
                 <input type="hidden" name="tab" value="stats" />
                 <input type="hidden" name="db_env" value="{{ db_env }}" />
                 <input type="hidden" name="stats_run" value="1" />
@@ -148,7 +165,7 @@
               </form>
 
               {% if stats_ran and stats_rows|length > 0 %}
-                <form id="statsIgnoreForm" method="get" action="{{ url_for('play_fish_analyze') }}" class="mt-3">
+                <form id="statsIgnoreForm" method="get" action="{{ brand_url or url_for('play_fish_analyze') }}" class="mt-3">
                   <input type="hidden" name="tab" value="stats" />
                   <input type="hidden" name="db_env" value="{{ db_env }}" />
                   <input type="hidden" name="stats_run" value="1" />
@@ -203,25 +220,12 @@
                   </div>
                   <div class="d-flex flex-wrap gap-2 align-items-center">
                     <button type="submit" class="btn btn-outline-primary btn-sm">套用忽略並重查</button>
-                    <span class="small text-secondary">SRTP 目前與 RTP 同口徑（ΣWin/ΣBet）；若 log 另有理論值可再擴充。</span>
+                    <span class="small text-secondary">RTP% = ΣWin / ΣBet；SRTP% = Σ(WinAmount / OriginalBet) / Σ(BetAmount / OriginalBet)（每份基礎押注等權；6 倍砲一發計 6 發）。</span>
                   </div>
                 </form>
 
                 {% if stats_overall %}
-                  <div class="card mt-3 border-primary">
-                    <div class="card-header bg-primary-subtle fw-semibold">整體統計（已排除勾選「忽略」的列，共 {{ stats_overall.included_rows }} 組）</div>
-                    <div class="card-body row g-2 small">
-                      <div class="col-6 col-md-3"><span class="text-secondary">TotalBet</span><div class="mono fw-semibold">{{ '%.4f'|format(stats_overall.total_bet) }}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">TotalWin</span><div class="mono fw-semibold">{{ '%.4f'|format(stats_overall.total_win) }}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">淨值</span><div class="mono fw-semibold">{{ '%.4f'|format(stats_overall.net) }}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">RTP%</span><div class="mono fw-semibold">{% if stats_overall.rtp_pct is not none %}{{ '%.2f'|format(stats_overall.rtp_pct) }}{% else %}-{% endif %}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">BetCount</span><div class="mono fw-semibold">{{ stats_overall.bet_count }}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">WinCount</span><div class="mono fw-semibold">{{ stats_overall.win_count }}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">Hit%</span><div class="mono fw-semibold">{% if stats_overall.hit_pct is not none %}{{ '%.2f'|format(stats_overall.hit_pct) }}{% else %}-{% endif %}</div></div>
-                      <div class="col-6 col-md-3"><span class="text-secondary">SRTP%</span><div class="mono fw-semibold">{% if stats_overall.srtp_pct is not none %}{{ '%.2f'|format(stats_overall.srtp_pct) }}{% else %}-{% endif %}</div></div>
-                      <div class="col-12"><span class="text-secondary">Detail raw 筆數加總</span><div class="mono fw-semibold">{{ stats_overall.row_count }}</div></div>
-                    </div>
-                  </div>
+                  {{ stats_block(stats_overall, '整體統計（已排除勾選「忽略」的列，共 ' ~ stats_overall.included_rows ~ ' 組）') }}
                 {% endif %}
               {% elif stats_ran %}
                 <div class="small text-secondary mt-3">此時段查無彙總資料。</div>
@@ -230,7 +234,7 @@
               {% endif %}
 
             {% else %}
-            <form id="queryForm" method="get" action="{{ url_for('play_fish_analyze') }}" class="row g-3 align-items-end">
+            <form id="queryForm" method="get" action="{{ brand_url or url_for('play_fish_analyze') }}" class="row g-3 align-items-end">
               <input type="hidden" name="tab" value="detail" />
               <input type="hidden" name="db_env" value="{{ db_env }}" />
               <!-- 第 1 行：日期 / 開始時間 / 結束時間 -->
@@ -322,6 +326,9 @@
                 <div id="collapse{{ loop.index }}" class="accordion-collapse collapse {% if loop.index == 1 %}show{% endif %}"
                      aria-labelledby="heading{{ loop.index }}" data-bs-parent="#chartsAccordion">
                   <div class="accordion-body bg-white">
+                    {% if c.stats %}
+                      <div class="mb-3">{{ stats_block(c.stats, '整體統計（此玩家於查詢時段內的 DetailBetWinFishRaw 全部）') }}</div>
+                    {% endif %}
                     {% if c.summary %}
                       <div class="mb-2">{{ c.summary|safe }}</div>
                     {% endif %}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>玩家遊玩狀況分析：詳細分析加入整體統計 — 實作報告</title>
+  <style>
+    :root { --bg: #f7f8fa; --card: #fff; --text: #1a1a1a; --muted: #555; --border: #e2e5ea; --ok: #0a7a3e; --code: #f0f2f5; }
+    body { font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; max-width: 880px; margin: 0 auto; padding: 24px 20px 64px; }
+    h1 { font-size: 1.45rem; margin: 0 0 8px; }
+    h2 { font-size: 1.1rem; margin: 28px 0 10px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    p, li { color: var(--muted); }
+    .lead { color: var(--text); margin: 0 0 20px; }
+    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 0.92rem; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: #eef1f5; color: var(--text); }
+    code, pre { font-family: Consolas, "Courier New", monospace; background: var(--code); }
+    code { padding: 1px 5px; border-radius: 3px; font-size: 0.88em; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
+    ul { padding-left: 1.25rem; }
+    .ok { color: var(--ok); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>玩家遊玩狀況分析：詳細分析加入整體統計 — 實作報告</h1>
+  <p class="meta">日期：2026-11-05 ｜ 範圍：<code>app/FishTeeYanAnalyzeWeb.py</code>、<code>app/templates/FishTeeYanAnalyze.html</code></p>
+  <p class="lead">「詳細分析」分頁每張玩家圖表上方，新增與「統計」分頁同口徑的整體統計區塊（TotalBet、TotalWin、淨值、RTP%、BetCount、WinCount、Hit%、SRTP%、raw 筆數）。</p>
+
+  <h2>一、SRTP 的計算方式（本次已修正）</h2>
+  <div class="card">
+    <ul>
+      <li><strong>RTP%</strong> = ΣWinAmount ÷ ΣBetAmount × 100（金額加權）</li>
+      <li><strong>SRTP%</strong> = Σ(WinAmount ÷ OriginalBet) ÷ Σ(BetAmount ÷ OriginalBet) × 100（每份基礎押注等權；分母等於 Σ(BetCount × BetScale)，6 倍砲一發計 6 發）</li>
+      <li><strong>Hit%</strong> = ΣWinCount ÷ ΣBetCount × 100</li>
+    </ul>
+    <p>DetailBetWinFishRaw 沒有 WinOdds 欄位（Ratio 全為 1、ChanceRTP 為遊戲設定值），倍數以每筆 WinAmount ÷ OriginalBet 推得，OriginalBet 為 0 或缺的列不計。武器倍數即 log 的 <code>BetScale</code>：每發成本 = OriginalBet × BetScale，命中率隨倍數上升，但單次擊殺賠付不乘倍數。若分母只用 ΣBetCount，6 倍砲一發只算一發、分子卻有約 6 倍命中機會，SRTP 會被放大（當日 GhostLockSix 單算達 656%）；故分母以 BetAmount ÷ OriginalBet 把一發 6 倍砲折成 6 發基礎砲。最初程式寫的是 ΣWinAmount ÷ Σ(OriginalBet × BetCount)，只在單一押注檔位下與新公式相等。</p>
+  </div>
+
+  <h2>二、變更內容</h2>
+  <table>
+    <tr><th>檔案</th><th>變更</th></tr>
+    <tr><td><code>FishTeeYanAnalyzeWeb.py</code></td><td>SRTP 改為 Σ(WinAmount ÷ OriginalBet) ÷ ΣBetCount，統計彙總、整體統計、詳細分析三處同步。另新增 <code>_stats_from_raw_rows()</code>：把單一玩家在查詢時段內的 DetailBetWinFishRaw rows 彙總後交給既有的 <code>_stats_overall()</code>，確保欄位與算法與統計分頁一致。詳細分析迴圈中每個 chart 多帶 <code>stats</code>。</td></tr>
+    <tr><td><code>FishTeeYanAnalyze.html</code></td><td>整體統計區塊抽成 Jinja macro <code>stats_block(s, header)</code>；統計分頁改呼叫 macro，詳細分析的 accordion 內在比例摘要前呼叫同一個 macro。</td></tr>
+  </table>
+  <p>統計口徑：取該玩家在查詢時段內的全部 DetailBetWinFishRaw（不限遊戲、不依進出房區間過濾），與統計分頁同一玩家各遊戲列加總相同。快取沿用原本 5 分鐘查詢快取（stats 隨 charts 一起存）。</p>
+
+  <h2>三、驗證</h2>
+  <div class="card">
+    <p>環境 sssapi-test，日期 2026-11-05 全日，ArkID 10011684，兩個分頁各抓一次比對：</p>
+    <table>
+      <tr><th>欄位</th><th>詳細分析（新區塊）</th><th>統計分頁（GhostHunters 列）</th></tr>
+      <tr><td>TotalBet</td><td>11700.0000</td><td>11700.0000</td></tr>
+      <tr><td>TotalWin</td><td>13800.0000</td><td>13800.0000</td></tr>
+      <tr><td>淨值</td><td>2100.0000</td><td>2100.0000</td></tr>
+      <tr><td>BetCount / WinCount</td><td>2340 / 27</td><td>2340 / 27</td></tr>
+      <tr><td>Hit% / RTP% / SRTP%</td><td>1.15 / 117.95 / 117.95</td><td>1.15 / 117.95 / 117.95</td></tr>
+      <tr><td>raw 筆數</td><td>1567</td><td>1567</td></tr>
+    </table>
+    <p class="ok">全部一致（該玩家只押 5，新舊公式在此相等）。</p>
+    <p>全站整體統計（同日全日）修正後：RTP% 與 SRTP% 分別見下表，與另以 pymongo 直接彙總的結果相同。</p>
+    <table>
+      <tr><th>範圍</th><th>RTP%</th><th>SRTP%（方案 A）</th><th>若分母只用 ΣBetCount</th></tr>
+      <tr><td>全站全日</td><td>119.75</td><td>95.35</td><td>205.51</td></tr>
+    </table>
+  </div>
+
+  <h2>四、順帶發現（未處理）</h2>
+  <ul>
+    <li>從主機以 <code>DBConnect.FishTeeYanAnalyzeWeb.macross-test</code> 的 URI 連線出現 Authentication failed，該環境帳密可能已失效；本次驗證只用 sssapi-test。</li>
+  </ul>
+</body>
+</html>
