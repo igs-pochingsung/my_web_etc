@@ -7,11 +7,9 @@ from datetime import datetime
 import traceback
 import time
 import uuid
+import threading
 
-try:
-    import pymongo  # type: ignore
-except Exception:  # pragma: no cover
-    pymongo = None  # type: ignore
+from DBConnect import get_connect_log_config, get_mongo_client, list_envs, get_db_conn, get_proxy_secret, DB_CONN_INFO
 from FishTeeYanAnalyzeWeb import init_play_fish_analyze_routes
 from ExperienceMeetingAnalyzeWeb import init_experience_meeting_analyze_routes
 from BufferKioskInfoWeb import init_buffer_kiosk_info_routes
@@ -22,11 +20,15 @@ app = Flask(__name__)
 
 # --- connect_prod warning gate / local logging ---
 PROD_ACK_COOKIE = "my_web_etc_prod_ack"
-PROD_ACK_MAX_AGE_SEC = 24 * 60 * 60
+# 同意後短期內不再重跳（cookie + in-memory token 同步）
+PROD_ACK_MAX_AGE_SEC = 15 * 60  # 15 分鐘
 _LOCAL_MONGO_CLIENT = None
+_LOCAL_MONGO_INIT_LOCK = threading.Lock()
 _PROD_ACK_TOKENS = {}
-# token 有效期間內可重複使用（支援同頁面內 API 分頁載入）
-PROD_ACK_TOKEN_TTL_SEC = 10 * 60
+# URL/API 用 token TTL 與 cookie 對齊（表單未帶 token 時仍可靠 cookie）
+PROD_ACK_TOKEN_TTL_SEC = PROD_ACK_MAX_AGE_SEC
+# ConnectLog 專用短 timeout，避免擋住正式頁轉跳
+_CONNECT_LOG_TIMEOUT_MS = 800
 
 
 def _no_cache(resp):
@@ -48,6 +50,80 @@ def _is_truthy(v):
     s = str(v).strip().lower()
     return s in ("1", "true", "yes", "y", "on")
 
+
+def _purge_expired_prod_ack_tokens(now=None) -> None:
+    now = time.time() if now is None else now
+    expired = [k for k, exp in _PROD_ACK_TOKENS.items() if exp <= now]
+    for k in expired:
+        _PROD_ACK_TOKENS.pop(k, None)
+
+
+def _issue_prod_ack_token(ttl_sec=None) -> str:
+    """發放正式機放行 token，並寫入記憶體表。"""
+    token = uuid.uuid4().hex
+    ttl = int(ttl_sec if ttl_sec is not None else PROD_ACK_TOKEN_TTL_SEC)
+    _PROD_ACK_TOKENS[token] = time.time() + max(1, ttl)
+    return token
+
+
+def _set_prod_ack_cookie(resp, token: str):
+    """同意後寫入短期 cookie；之後同瀏覽器操作不必再帶 __prod_ack。"""
+    try:
+        resp.set_cookie(
+            PROD_ACK_COOKIE,
+            token,
+            max_age=PROD_ACK_MAX_AGE_SEC,
+            httponly=True,
+            samesite="Lax",
+            path="/",
+        )
+    except Exception:
+        pass
+    return resp
+
+
+def _prod_ack_token_from_request() -> str:
+    """從 query / form / cookie 取出放行 token（任一即可）。"""
+    try:
+        t = (request.args.get("__prod_ack") or "").strip()
+        if t:
+            return t
+    except Exception:
+        pass
+    try:
+        if request.method in ("POST", "PUT", "PATCH"):
+            t = (request.form.get("__prod_ack") or "").strip()
+            if t:
+                return t
+    except Exception:
+        pass
+    try:
+        return (request.cookies.get(PROD_ACK_COOKIE) or "").strip()
+    except Exception:
+        return ""
+
+
+def _has_valid_prod_ack() -> bool:
+    """
+    是否已在短期內同意正式機警告。
+
+    優先認 cookie（瀏覽器 max_age 控管，查詢/表單不必帶參數）；
+    其次認 query/form 的 __prod_ack（相容 GameMonitor / 舊頁面 JS）。
+    """
+    try:
+        cookie_val = (request.cookies.get(PROD_ACK_COOKIE) or "").strip()
+        if cookie_val:
+            return True
+    except Exception:
+        pass
+
+    token = _prod_ack_token_from_request()
+    if not token:
+        return False
+    now = time.time()
+    _purge_expired_prod_ack_tokens(now)
+    exp = _PROD_ACK_TOKENS.get(token)
+    return bool(exp and exp > now)
 
 def _get_connect_prod():
     # 不依賴 connect_prod 參數（避免被繞過）
@@ -77,25 +153,43 @@ def _get_connect_prod():
 
 
 def _get_local_mongo():
+    """正式機警告頁日誌用：連到主機 Mongo（設定見 DBConnect.ProdWarning）。"""
     global _LOCAL_MONGO_CLIENT
-    if pymongo is None:
-        return None
-    if _LOCAL_MONGO_CLIENT is None:
-        _LOCAL_MONGO_CLIENT = pymongo.MongoClient("mongodb://localhost:27017", serverSelectionTimeoutMS=800)
-    return _LOCAL_MONGO_CLIENT
+    if _LOCAL_MONGO_CLIENT is not None:
+        return _LOCAL_MONGO_CLIENT
+    with _LOCAL_MONGO_INIT_LOCK:
+        if _LOCAL_MONGO_CLIENT is not None:
+            return _LOCAL_MONGO_CLIENT
+        try:
+            cfg = get_connect_log_config()
+            uri = (cfg.get("mongo_uri") or "").strip()
+            if not uri:
+                return None
+            cli = get_mongo_client(
+                uri,
+                appname="my_web_etc_connect_log",
+                server_selection_timeout_ms=_CONNECT_LOG_TIMEOUT_MS,
+                connect_timeout_ms=_CONNECT_LOG_TIMEOUT_MS,
+                socket_timeout_ms=_CONNECT_LOG_TIMEOUT_MS,
+                tls=False,
+                tls_allow_invalid_certs=False,
+            )
+            # 短 ping：失敗則不 cache，避免之後 insert 卡住請求
+            cli.admin.command("ping")
+            _LOCAL_MONGO_CLIENT = cli
+            return _LOCAL_MONGO_CLIENT
+        except Exception:
+            print("=== ConnectLog mongo client init failed ===")
+            print(traceback.format_exc())
+            return None
 
 
 def _log_connect(event, extra=None):
     """
-    記錄連線資訊到 localdb:
-      localhost:27017 / my_web_etc.ConnectLog
+    記錄連線資訊到 ConnectLog（背景寫入，不擋頁面回應）。
     """
     try:
-        cli = _get_local_mongo()
-        if cli is None:
-            return
-        db = cli["my_web_etc"]
-        col = db.get_collection("ConnectLog")
+        cfg = get_connect_log_config()
         doc = {
             "ts_utc": datetime.utcnow(),
             "event": event,
@@ -110,11 +204,24 @@ def _log_connect(event, extra=None):
         }
         if extra and isinstance(extra, dict):
             doc.update(extra)
-        col.insert_one(doc)
+        db_name = cfg.get("mongo_db") or "my_web_etc"
+        col_name = cfg.get("mongo_collection") or "ConnectLog"
     except Exception:
-        # logging should never break UX
-        print("=== ConnectLog insert failed ===")
+        print("=== ConnectLog build doc failed ===")
         print(traceback.format_exc())
+        return
+
+    def _worker():
+        try:
+            cli = _get_local_mongo()
+            if cli is None:
+                return
+            cli[db_name].get_collection(col_name).insert_one(doc)
+        except Exception:
+            print("=== ConnectLog insert failed ===")
+            print(traceback.format_exc())
+
+    threading.Thread(target=_worker, name="ConnectLogWriter", daemon=True).start()
 
 
 @app.context_processor
@@ -131,19 +238,10 @@ def prod_warning_gate():
     if request.path.startswith("/ProdWarning"):
         return None
 
-    # one-time bypass token (short TTL), so we can "always show warning" without relying on cookies
-    token = request.args.get("__prod_ack") or ""
-    if token:
-        now = time.time()
-        # purge expired
-        expired = [k for k, exp in _PROD_ACK_TOKENS.items() if exp <= now]
-        for k in expired:
-            _PROD_ACK_TOKENS.pop(k, None)
-        exp = _PROD_ACK_TOKENS.get(token)
-        if exp and exp > now:
-            # token 在 TTL 內可重複使用（不消耗）
-            _log_connect("page_view", {"ack_token": "ok"})
-            return None
+    # 短期放行：cookie / query / form 的 __prod_ack（同意後 15 分鐘內不重跳）
+    if _has_valid_prod_ack():
+        _log_connect("page_view", {"ack_token": "ok"})
+        return None
 
     # keep original url (no-cache redirect)
     next_url = request.full_path
@@ -151,12 +249,13 @@ def prod_warning_gate():
         next_url = next_url[:-1]
     return _no_cache(redirect(url_for("prod_warning", next=next_url)))
 
-    # unreachable
-
 
 @app.route("/ProdWarning", methods=["GET"], endpoint="prod_warning")
 def prod_warning():
     nxt = request.args.get("next") or "/"
+    # 若 cookie 仍有效，直接導回目標頁（避免多餘警告頁）
+    if _has_valid_prod_ack():
+        return _no_cache(redirect(nxt))
     cancel = "/"
     try:
         cancel = request.headers.get("Referer") or "/"
@@ -174,6 +273,7 @@ def prod_warning():
         db_presets=["macross-test", "sssapi-test"],
         next_url=nxt,
         cancel_url=cancel,
+        ack_minutes=max(1, int(PROD_ACK_MAX_AGE_SEC // 60)),
         )
     )
     return _no_cache(resp)
@@ -187,11 +287,9 @@ def prod_warning_accept():
         return _no_cache(redirect(url_for("prod_warning", next=nxt)))
 
     _log_connect("ack", {"next": nxt})
-    # create short-lived one-time token
-    token = uuid.uuid4().hex
-    _PROD_ACK_TOKENS[token] = time.time() + PROD_ACK_TOKEN_TTL_SEC
+    token = _issue_prod_ack_token()
 
-    # append token to next url
+    # append token to next url（舊頁面 JS 仍可能依賴 URL token；cookie 為主要放行）
     try:
         from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
@@ -204,11 +302,7 @@ def prod_warning_accept():
         nxt2 = nxt + sep + "__prod_ack=" + token
 
     resp = make_response(redirect(nxt2))
-    # do not set long-lived cookie (always show warning)
-    try:
-        resp.delete_cookie(PROD_ACK_COOKIE)
-    except Exception:
-        pass
+    _set_prod_ack_cookie(resp, token)
     return _no_cache(resp)
 
 # Redis 連線設定

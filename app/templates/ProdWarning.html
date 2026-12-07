@@ -38,7 +38,7 @@
                 <a class="btn btn-outline-secondary" href="{{ cancel_url }}">取消</a>
               </div>
               <div class="form-text small text-secondary mt-2">
-                同意後僅會放行一次（短時間內導回目標頁），之後再次進入正式環境仍會再次跳出此提醒。
+                同意後約 {{ ack_minutes|default(15) }} 分鐘內再次進入正式環境／查詢操作不會重複跳出此提醒；逾時後需再確認一次。
               </div>
             </form>
           </div>
